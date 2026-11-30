@@ -1,4 +1,4 @@
-# ScreenTime for Windows
+﻿# ScreenTime for Windows
 
 A native Windows tray app for screen time, calendar history and app resource sessions. Click its clock beside sound and Bluetooth to open a compact dark panel with a circular activity chart. No browser dashboard or account is required.
 
@@ -28,6 +28,20 @@ Click outside the panel, press Escape or × to hide it while tracking continues.
 
 Requires Windows 10/11 with .NET Framework 4.8. Private RAM measurements require a Windows build supporting `PROCESS_MEMORY_COUNTERS_EX2` (Windows 10/11 22H2 with the September 2023 cumulative update or newer). Unsupported measurements say **Unavailable**. No administrator access, NuGet packages or sensor driver is needed. Initial releases are unsigned; see [SECURITY.md](SECURITY.md).
 
+## Personal category learning
+
+An amber **● Review** marker appears on Apps and Pages when a saved category and the model's suggestion disagree, or the model has low confidence. Open the app's details and choose **Review category** to see both choices. Select the right category or confirm the saved one, then use **Train category model** in the same review view when ready. Training remains manual. Comparisons also refresh when you load history or train a new model.
+
+Developers can compare the Windows implementation against the Python experiment using `python ml/evaluate_native.py` after building. It uses the fixed deduplicated 20% real holdout and writes local results under the ignored artifacts folder.
+
+The dashboard also shows seven daily activity bars ending on the selected date. Click a bar to open that day's breakdown. Empty days show a dash. These bars use recorded activity totals.
+
+If time appears missing, open **Settings → Tracking diagnostics** for recent tracking state changes and delayed observations. Diagnostics begin with version 0.3.2. They help distinguish recording interruptions from storage failures.
+
+Open an app's details, select **Review category** under a website or activity, and choose a day if several are shown. Changing a category saves immediately and updates that day's totals. Use **Confirm** when the suggested category already fits. An exact reviewed activity takes priority over your website or app defaults. For other activity, ScreenTime uses its local model. Low-confidence results are marked for review. Built-in rules apply while a model is unavailable or has no known input features.
+
+ScreenTime assigns categories automatically using your saved model, with your exact reviews and explicit category rules taking priority. Use **Settings → Train category model** to train locally in the background from a small fictional starter set and all your explicit reviews, including today's changes. Settings shows how many reviewed activities are awaiting training. A fresh installation uses built-in category rules until you train its first model. To start with existing labels, use **Settings → Import reviewed categories from CSV**, then train. Existing personal reviews take priority on import. The Windows executable handles prediction and training offline.
+
 ## Calendar history
 
 Open **Calendar & history** in the tray panel for a month grid. Each day square shows its recorded hours and minutes, with a small bar showing category colors. Click a day to inspect that date's apps, websites and categories, then use **Calendar** above the breakdown to return. Empty days show a dash rather than implying that no time was spent on the PC.
@@ -38,7 +52,7 @@ In Settings, set the inactivity timeout to **0** to keep counting without mouse 
 
 Choose **Day**, **Week** or **Month**, then use the arrows or calendar to revisit history. Weeks run Monday–Sunday; months follow the calendar. **Today** returns to the current period. Changing the period never deletes records, and there is no rolling 24-hour/7-day expiration. History survives app updates and Windows restarts because it lives outside the installed app folder.
 
-History saves every 15 seconds, at normal app exit, and when Windows reports shutdown, logoff, sleep or lock. The autosave timer uses elapsed time so changing the PC clock cannot delay saving. A rolling backup and up to 30 encrypted daily recovery snapshots help recover an unreadable main file. These backups cannot reconstruct activity that was never recorded. Abrupt power loss or forced termination can lose time since the last successful save (normally about 15 seconds). The tray status reports save failures instead of silently appearing to track normally.
+History autosaves in the background every 15 seconds, at normal app exit, and when Windows reports shutdown, logoff, sleep or lock. The autosave timer uses elapsed time so changing the PC clock cannot delay saving. A rolling backup and up to 30 encrypted daily recovery snapshots help recover an unreadable main file. These backups cannot reconstruct activity that was never recorded. Abrupt power loss or forced termination can lose time since the last successful save (the 15-second autosave interval plus time needed to write the encrypted snapshot). The tray status reports save failures instead of silently appearing to track normally.
 
 Both timing settings appear at the top of Settings. Click **Save preferences** to apply them; a confirmation shows the saved values. A failed save keeps Settings open with an error. The version number is also shown there. The ring's center always shows the selected period's total; hover over a segment to see its individual duration in a tooltip.
 
@@ -46,9 +60,9 @@ When startup is enabled, opening a newer standalone download updates the install
 
 Some packaged launchers redirect Windows user folders into private storage. ScreenTime and its installer detect redirected files and directly returned package-private folders, and stop before changing history or startup. The normal location is `%LOCALAPPDATA%\ScreenTime\activity.json`, outside Codex and outside the executable's `app` subfolder. Open ScreenTime from the Windows Start menu or File Explorer, or run the installer in a normal PowerShell window, to use the same history and preferences as Windows startup.
 
-The ring and legend show active time with matching colors for Work, Education, Fun, Social and Other. Switch between Categories, Apps and Pages. Click an app to see ranked websites, resource averages and its sessions. Category overrides apply to future and existing matching activity. The goal card estimates when a project could finish given a daily time commitment; dates are projections, not promises.
+The ring and legend show active time with matching colors for Work, Education, Fun, Social and Other. Switch between Categories, Apps and Pages. Click an app to see ranked websites, resource averages and its sessions. Category overrides apply to future and existing matching activity.
 
-In Settings, **Minimum time before logging** sets how many continuous observed seconds an app or browser page must last before it is saved. The default is **10 seconds**; choose **0–3600 seconds**, with **0** disabling the minimum. Once a visit qualifies, its full time from the start is included. Separate short visits do not add up to pass the threshold. Changes affect new observations and never remove existing history. App changes, browser-page changes, pause, lock and idle reset pending visits. Switching folders within File Explorer does not reset an app run. Foreground activity is sampled once a second and stops after the configured idle timeout; watching a video without input can count as idle when that timeout is enabled.
+In Settings, **Minimum time before logging** sets how many continuous observed seconds an app or browser page must last before it is saved. The default is **10 seconds**. Choose **0–3600 seconds**, with **0** disabling the minimum. Once an app qualifies, its time counts from the start. Switching tabs or changing page titles keeps the browser timer running. Each page qualifies separately for a named entry. Time on shorter pages stays in the browser total without saving their names. Leaving the app, a blocked private window, pause, lock or idle ends the run. Changing the setting applies to new observations. Foreground activity is sampled once a second and stops after the configured idle timeout.
 
 ## Sessions and resources
 

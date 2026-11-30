@@ -1,6 +1,6 @@
 param(
     [string]$BuildDirectory = 'dist',
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.2.4',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.5',
     [string]$CertificateThumbprint,
     [string]$TimestampServer = 'http://timestamp.digicert.com'
 )
@@ -9,6 +9,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 $root = $PSScriptRoot
 $sourceFiles = @('.gitignore', '.gitattributes', '.editorconfig', '.config/dotnet-tools.json', 'CONTRIBUTING.md', 'README.md', 'LICENSE', 'PRIVACY.md', 'SECURITY.md', 'PUBLISHING.md', 'build.ps1', 'install.ps1', 'package.ps1', 'dist/.gitkeep')
+$sourceFiles += @('ml/inspect_data.py', 'ml/evaluate_native.py', 'ml/ModelEvaluation.cs')
 foreach ($folder in @('src', 'tests', 'scripts', '.github', '.githooks')) {
     $sourceFiles += Get-ChildItem -LiteralPath (Join-Path $root $folder) -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\','/') }
 }

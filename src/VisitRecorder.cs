@@ -10,32 +10,41 @@ namespace ScreenTime
         // The one-time migration keeps its original threshold; changing the setting
         // only affects new observations, never previously recorded history.
         private const double LegacyMinimumSeconds = 10;
-        private Snapshot visit;
-        private double duration;
-        private bool qualified;
+        private string app;
+        private Snapshot page;
+        private double appSeconds,
+            pageSeconds;
+        private int pageStart;
         private readonly List<Tuple<DateTime, double>> pending =
             new List<Tuple<DateTime, double>>();
+        private readonly Dictionary<Activity, double> pageCredit =
+            new Dictionary<Activity, double>();
 
         public void Reset()
         {
-            visit = null;
-            duration = 0;
-            qualified = false;
+            app = null;
+            appSeconds = 0;
             pending.Clear();
+            ResetPage();
         }
 
-        private bool SameVisit(Snapshot sample, bool pageMode)
+        private void ResetPage()
         {
-            if (visit == null || visit.App != sample.App)
-                return false;
-            if (!pageMode)
-                return true;
-            return visit.Handle == sample.Handle
-                && visit.Title == sample.Title
+            page = null;
+            pageSeconds = 0;
+            pageStart = pending.Count;
+            pageCredit.Clear();
+        }
+
+        private bool SamePage(Snapshot sample)
+        {
+            return page != null
+                && page.Handle == sample.Handle
+                && page.Title == sample.Title
                 && (
-                    String.IsNullOrEmpty(visit.Domain)
+                    String.IsNullOrEmpty(page.Domain)
                     || String.IsNullOrEmpty(sample.Domain)
-                    || visit.Domain == sample.Domain
+                    || page.Domain == sample.Domain
                 );
         }
 
@@ -59,42 +68,89 @@ namespace ScreenTime
                 Reset();
                 return;
             }
-            bool pageMode = state.CaptureTitles && Logic.IsBrowser(sample.App);
-            if (!SameVisit(sample, pageMode))
+            if (app != sample.App)
             {
                 Reset();
-                visit = new Snapshot
-                {
-                    App = sample.App,
-                    Title = pageMode ? sample.Title : "",
-                    Domain = pageMode ? sample.Domain : "",
-                    Handle = sample.Handle,
-                };
+                app = sample.App;
             }
-            // Address-bar lookup is asynchronous: learning the hostname must not
-            // restart the same page's threshold or create a second pending visit.
-            if (pageMode && !String.IsNullOrEmpty(sample.Domain))
-                visit.Domain = sample.Domain;
-            duration += seconds;
-            if (qualified)
+            bool namedPage =
+                state.CaptureTitles
+                && Logic.IsBrowser(app)
+                && (!String.IsNullOrEmpty(sample.Title) || !String.IsNullOrEmpty(sample.Domain));
+            if (namedPage)
             {
-                Logic.Record(state, end, seconds, visit.App, visit.Title, visit.Domain);
-                return;
+                if (!SamePage(sample))
+                {
+                    ResetPage();
+                    page = new Snapshot
+                    {
+                        Handle = sample.Handle,
+                        Title = sample.Title,
+                        Domain = sample.Domain,
+                    };
+                }
+                if (!String.IsNullOrEmpty(sample.Domain))
+                    page.Domain = sample.Domain;
+                pageSeconds += seconds;
             }
-            pending.Add(Tuple.Create(end, seconds));
-            if (duration < state.MinimumLogSeconds)
-                return;
-            qualified = true;
-            foreach (var interval in pending)
+            else
+                ResetPage();
+
+            // Keep a continuous browser run even if its individual pages never qualify.
+            // Until the app qualifies, no rows or page names enter the saved history.
+            bool waitingForApp = appSeconds == 0 || appSeconds < state.MinimumLogSeconds;
+            appSeconds += seconds;
+            if (waitingForApp)
+            {
+                pending.Add(Tuple.Create(end, seconds));
+                if (appSeconds < state.MinimumLogSeconds)
+                    return;
+            }
+            bool qualifiedPage = namedPage && pageSeconds >= state.MinimumLogSeconds;
+            string title = qualifiedPage ? page.Title : "",
+                domain = qualifiedPage ? page.Domain : "";
+            if (waitingForApp)
+            {
+                // Only the tail of the buffered run belongs to the current page.
+                for (int i = 0; i < pending.Count; i++)
+                {
+                    var interval = pending[i];
+                    bool onPage = namedPage && i >= pageStart;
+                    Logic.Record(
+                        state,
+                        interval.Item1,
+                        interval.Item2,
+                        app,
+                        onPage ? title : "",
+                        onPage ? domain : "",
+                        onPage && !qualifiedPage ? pageCredit : null
+                    );
+                }
+                pending.Clear();
+            }
+            else
                 Logic.Record(
                     state,
-                    interval.Item1,
-                    interval.Item2,
-                    visit.App,
-                    visit.Title,
-                    visit.Domain
+                    end,
+                    seconds,
+                    app,
+                    title,
+                    domain,
+                    namedPage && !qualifiedPage ? pageCredit : null
                 );
-            pending.Clear();
+            if (qualifiedPage && pageCredit.Count > 0)
+            {
+                // These seconds already contributed to the ring. Move only this visit's share.
+                foreach (var credit in pageCredit)
+                {
+                    credit.Key.Seconds -= credit.Value;
+                    Logic.ActivityRow(state, credit.Key.Day, app, title, domain).Seconds +=
+                        credit.Value;
+                    if (credit.Key.Seconds < 0.000001)
+                        state.Activities.Remove(credit.Key);
+                }
+                pageCredit.Clear();
+            }
         }
 
         public static int CleanLegacyHistory(State state)

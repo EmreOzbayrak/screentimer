@@ -40,6 +40,24 @@ namespace ScreenTime
     [DataContract]
     public class ResourceUsage
     {
+        public ResourceUsage SaveSnapshot()
+        {
+            var copy = (ResourceUsage)MemberwiseClone();
+            copy.Metrics =
+                Metrics == null
+                    ? null
+                    : Metrics.ToDictionary(
+                        p => p.Key,
+                        p => new MetricSummary
+                        {
+                            Total = p.Value.Total,
+                            Seconds = p.Value.Seconds,
+                            Peak = p.Value.Peak,
+                        }
+                    );
+            return copy;
+        }
+
         [DataMember]
         public string Day,
             App,

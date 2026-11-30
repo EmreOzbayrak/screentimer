@@ -12,6 +12,7 @@ namespace ScreenTime
         public string Category;
         public double Seconds;
         public Activity Source;
+        public int RecordCount;
     }
 
     public static class Chart
@@ -39,6 +40,7 @@ namespace ScreenTime
                     Category = g.Key.Category,
                     Seconds = g.Sum(a => a.Seconds),
                     Source = g.First(),
+                    RecordCount = g.Count(),
                 })
                 .OrderBy(s => Array.IndexOf(Logic.Categories, s.Category))
                 .ThenByDescending(s => s.Seconds)

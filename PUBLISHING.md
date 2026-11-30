@@ -1,12 +1,12 @@
-# Publishing ScreenTime
+﻿# Publishing ScreenTime
 
-The repository uses the MIT license. App version: 0.2.4. This guide covers publishing the source and Windows release, including creating a new remote when needed.
+The repository uses the MIT license. App version: 0.3.5. This guide covers publishing the source and Windows release, including creating a new remote when needed.
 
 ## Upload through GitHub's website
 
-Extract `artifacts/ScreenTime-0.2.4-source.zip` into a clean folder. Upload its contents at the repository root, including `.github`, `.gitignore` and `.gitattributes`. Do not upload the entire development folder or any file from your Windows ScreenTime data folder. The source archive contains no `.git` history or Git author email.
+Extract `artifacts/ScreenTime-0.3.5-source.zip` into a clean folder. Upload its contents at the repository root, including `.github`, `.gitignore` and `.gitattributes`. Do not upload the entire development folder or any file from your Windows ScreenTime data folder. The source archive contains no `.git` history or Git author email.
 
-After the Windows build workflow passes, create a GitHub release for `v0.2.4` and attach `ScreenTime.exe`, `ScreenTime-0.2.4-windows.zip`, `ScreenTime-0.2.4-source.zip` and `SHA256SUMS.txt` from `artifacts`. Describe an unsigned release as unsigned. End users can download and run `ScreenTime.exe` directly. The Windows archive includes an optional installation script; the source archive is for developers.
+After the Windows build workflow passes, create a GitHub release for `v0.3.5` and attach `ScreenTime.exe`, `ScreenTime-0.3.5-windows.zip`, `ScreenTime-0.3.5-source.zip` and `SHA256SUMS.txt` from `artifacts`. Describe an unsigned release as unsigned. End users can download and run `ScreenTime.exe` directly. The Windows archive includes an optional installation script; the source archive is for developers.
 
 ## Publish using Git
 
@@ -17,9 +17,9 @@ git config --local user.name YOUR_PUBLIC_NAME
 git config --local user.email YOUR_GITHUB_NOREPLY_EMAIL
 git config --local core.hooksPath .githooks
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Check-Secrets.ps1
-git add .gitignore .gitattributes .github .githooks README.md LICENSE PRIVACY.md SECURITY.md PUBLISHING.md build.ps1 install.ps1 package.ps1 scripts src tests dist/.gitkeep
+git add .gitignore .gitattributes .github .githooks README.md LICENSE PRIVACY.md SECURITY.md PUBLISHING.md build.ps1 install.ps1 package.ps1 scripts src tests ml/inspect_data.py ml/evaluate_native.py ml/ModelEvaluation.cs dist/.gitkeep
 git diff --cached --stat
-git commit -m "Add ScreenTime Windows tray app"
+git commit -m "feat: add local category learning and tracking fixes"
 git branch -M main
 git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
 git push -u origin main
