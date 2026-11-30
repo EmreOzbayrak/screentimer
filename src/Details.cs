@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -12,6 +12,7 @@ namespace ScreenTime
             Note,
             Category;
         public double Seconds;
+        public List<Activity> Records;
     }
 
     public static class ActivityDetails
@@ -20,7 +21,8 @@ namespace ScreenTime
         {
             return rows.Where(a => a.App == app)
                 .GroupBy(a =>
-                    !String.IsNullOrEmpty(a.Domain) ? "site:" + a.Domain
+                    a.FromForegroundSamples ? "sample:Estimated foreground time"
+                    : !String.IsNullOrEmpty(a.Domain) ? "site:" + a.Domain
                     : !String.IsNullOrEmpty(a.Title) ? "title:" + a.Title
                     : "app:" + app
                 )
@@ -28,7 +30,9 @@ namespace ScreenTime
                 {
                     Name = g.Key.Substring(g.Key.IndexOf(':') + 1),
                     Note =
-                        g.Key.StartsWith("site:") ? "Website"
+                        g.First().FromForegroundSamples
+                            ? "Recovered from foreground samples · website unavailable"
+                        : g.Key.StartsWith("site:") ? "Website"
                         : g.Key.StartsWith("title:")
                             ? (Logic.IsBrowser(app) ? "Page title · website unavailable" : "Window")
                         : "App activity",
@@ -37,6 +41,7 @@ namespace ScreenTime
                         .First()
                         .Key,
                     Seconds = g.Sum(a => a.Seconds),
+                    Records = g.ToList(),
                 })
                 .OrderByDescending(a => a.Seconds)
                 .ToList();
@@ -377,6 +382,22 @@ namespace ScreenTime
                         TextWrapping = TextWrapping.Wrap,
                     }
                 );
+                if (row.Records.Any(a => !a.FromForegroundSamples))
+                {
+                    var records = row.Records.Where(a => !a.FromForegroundSamples).ToList();
+                    var review = new Button
+                    {
+                        Content = "Review category",
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                    };
+                    if (records.Any(a => a.NeedsCategoryReview))
+                    {
+                        review.Content = "● Review category";
+                        review.Foreground = Brush("#F0C078");
+                    }
+                    review.Click += (s, e) => ShowActivityReviews(app, records, null);
+                    content.Children.Add(review);
+                }
                 panel.Children.Add(Card(content));
             }
             var controls = new StackPanel();
@@ -399,7 +420,11 @@ namespace ScreenTime
             {
                 state.Rules[Logic.RuleKey(app, "")] = (string)categories.SelectedItem;
                 foreach (var row in state.Activities.Where(a => a.App == app))
-                    row.Category = Logic.Classify(state, row.App, row.Title, row.Domain);
+                {
+                    row.Category = row.ReviewedCategory
+                        ?? Logic.Classify(state, row.App, row.Title, row.Domain);
+                    Logic.CompareCategory(state, row);
+                }
                 Save();
                 ShowAppDetails(app);
             };
@@ -572,80 +597,6 @@ namespace ScreenTime
                 );
             foreach (var session in sessions)
             {
-                var stats = new StackPanel();
-                stats.Children.Add(
-                    Metric("Observed running", Logic.Duration(session.RunningSeconds))
-                );
-                stats.Children.Add(
-                    Metric(
-                        "Foreground / background",
-                        Logic.Duration(session.ForegroundSeconds)
-                            + " / "
-                            + Logic.Duration(session.BackgroundSeconds)
-                    )
-                );
-                stats.Children.Add(
-                    Metric(
-                        "App CPU avg / peak",
-                        Reading(session, "Cpu") + " / " + Reading(session, "Cpu", false, true)
-                    )
-                );
-                stats.Children.Add(
-                    Metric("App private RAM avg", Reading(session, "PrivateRam", true))
-                );
-                stats.Children.Add(
-                    Metric("App private RAM peak", Reading(session, "PrivateRam", true, true))
-                );
-                stats.Children.Add(
-                    Metric(
-                        "App GPU avg / peak",
-                        Reading(session, "Gpu") + " / " + Reading(session, "Gpu", false, true)
-                    )
-                );
-                stats.Children.Add(Label("Whole PC during this session (all apps combined)"));
-                stats.Children.Add(
-                    Metric(
-                        "PC CPU avg / peak",
-                        Reading(session, "SystemCpu")
-                            + " / "
-                            + Reading(session, "SystemCpu", false, true)
-                    )
-                );
-                stats.Children.Add(
-                    Metric(
-                        "PC used RAM avg / peak",
-                        Reading(session, "SystemRam", true)
-                            + " / "
-                            + Reading(session, "SystemRam", true, true)
-                    )
-                );
-                stats.Children.Add(
-                    Metric(
-                        "PC GPU avg / peak",
-                        Reading(session, "SystemGpu")
-                            + " / "
-                            + Reading(session, "SystemGpu", false, true)
-                    )
-                );
-                var speed = session.Metric("RamClock");
-                stats.Children.Add(
-                    Metric(
-                        "RAM speed · firmware",
-                        speed.Seconds > 0 ? speed.Average.ToString("0") + " MHz" : "Unavailable"
-                    )
-                );
-                stats.Children.Add(Metric("Fan speed", "Sensor unavailable"));
-                stats.Children.Add(
-                    Label(
-                        "Measured coverage: CPU "
-                            + Logic.Duration(session.Metric("Cpu").Seconds)
-                            + ", RAM "
-                            + Logic.Duration(session.Metric("PrivateRam").Seconds)
-                            + ", GPU "
-                            + Logic.Duration(session.Metric("Gpu").Seconds)
-                            + ". Peaks are sampled; focus transitions may be neither foreground nor background."
-                    )
-                );
                 var expander = new Expander
                 {
                     Header =
@@ -656,12 +607,91 @@ namespace ScreenTime
                         + Logic.Duration(session.RunningSeconds),
                     Foreground = Brush("#EEEEEE"),
                     FontSize = 11,
-                    Content = stats,
                     Margin = new Thickness(0, 10, 0, 5),
+                };
+                expander.Expanded += (s, e) =>
+                {
+                    if (expander.Content == null)
+                        expander.Content = SessionStats(session);
                 };
                 expander.Tag = session.FirstSeen;
                 panel.Children.Add(expander);
             }
+        }
+
+        private StackPanel SessionStats(ResourceUsage session)
+        {
+            var stats = new StackPanel();
+            stats.Children.Add(Metric("Observed running", Logic.Duration(session.RunningSeconds)));
+            stats.Children.Add(
+                Metric(
+                    "Foreground / background",
+                    Logic.Duration(session.ForegroundSeconds)
+                        + " / "
+                        + Logic.Duration(session.BackgroundSeconds)
+                )
+            );
+            stats.Children.Add(
+                Metric(
+                    "App CPU avg / peak",
+                    Reading(session, "Cpu") + " / " + Reading(session, "Cpu", false, true)
+                )
+            );
+            stats.Children.Add(Metric("App private RAM avg", Reading(session, "PrivateRam", true)));
+            stats.Children.Add(
+                Metric("App private RAM peak", Reading(session, "PrivateRam", true, true))
+            );
+            stats.Children.Add(
+                Metric(
+                    "App GPU avg / peak",
+                    Reading(session, "Gpu") + " / " + Reading(session, "Gpu", false, true)
+                )
+            );
+            stats.Children.Add(Label("Whole PC during this session (all apps combined)"));
+            stats.Children.Add(
+                Metric(
+                    "PC CPU avg / peak",
+                    Reading(session, "SystemCpu")
+                        + " / "
+                        + Reading(session, "SystemCpu", false, true)
+                )
+            );
+            stats.Children.Add(
+                Metric(
+                    "PC used RAM avg / peak",
+                    Reading(session, "SystemRam", true)
+                        + " / "
+                        + Reading(session, "SystemRam", true, true)
+                )
+            );
+            stats.Children.Add(
+                Metric(
+                    "PC GPU avg / peak",
+                    Reading(session, "SystemGpu")
+                        + " / "
+                        + Reading(session, "SystemGpu", false, true)
+                )
+            );
+            var speed = session.Metric("RamClock");
+            stats.Children.Add(
+                Metric(
+                    "RAM speed · firmware",
+                    speed.Seconds > 0 ? speed.Average.ToString("0") + " MHz" : "Unavailable"
+                )
+            );
+            stats.Children.Add(Metric("Fan speed", "Sensor unavailable"));
+            stats.Children.Add(
+                Label(
+                    "Measured coverage: CPU "
+                        + Logic.Duration(session.Metric("Cpu").Seconds)
+                        + ", RAM "
+                        + Logic.Duration(session.Metric("PrivateRam").Seconds)
+                        + ", GPU "
+                        + Logic.Duration(session.Metric("Gpu").Seconds)
+                        + ". Peaks are sampled; focus transitions may be neither foreground nor background."
+                )
+            );
+            return stats;
         }
     }
 }

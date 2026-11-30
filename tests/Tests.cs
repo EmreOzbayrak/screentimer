@@ -25,6 +25,207 @@ class Tests
         };
     }
 
+    static void SaveSnapshotChecks()
+    {
+        var state = Fixture();
+        state.Activities.Add(
+            new Activity
+            {
+                App = "fixture",
+                Day = "2026-11-28",
+                Category = "Work",
+                Seconds = 20,
+            }
+        );
+        var usage = new ResourceUsage
+        {
+            App = "fixture",
+            Day = "2026-11-28",
+            SessionId = "session",
+        };
+        usage.Measure("PrivateRam", 100, 5);
+        state.Sessions.Add(usage);
+        state.Resources.Add(usage);
+        var snapshot = state.SaveSnapshot();
+        state.Activities[0].Seconds += 10;
+        usage.Measure("PrivateRam", 200, 5);
+        state.Rules["app:fixture"] = "Education";
+        Check(
+            snapshot.Activities[0].Seconds == 20 && state.Activities[0].Seconds == 30,
+            "Background save snapshot stays independent while tracking continues"
+        );
+        Check(
+            snapshot.Resources[0].Metric("PrivateRam").Total == 500
+                && snapshot.Sessions[0].Metric("PrivateRam").Total == 500
+                && snapshot.Rules.Count == 0,
+            "Background save detaches session metrics and editable rules"
+        );
+        for (int i = 0; i < 1005; i++)
+            state.TrackEvent("Fixture delay", i);
+        Check(
+            state.TrackingEvents.Count == 1000
+                && state.TrackingEvents[0].Seconds == 5
+                && snapshot.TrackingEvents.Count == 0,
+            "Diagnostic history is bounded and independent from background save snapshots"
+        );
+    }
+
+    static void LearningChecks()
+    {
+        var today = new DateTime(2026, 1, 18);
+        var state = Fixture();
+        var starter = PersonalModel.Fit(new TrainingReview[0]);
+        // Expected top classes from the Python ColumnTransformer + logistic regression on the same fixtures.
+        string[] probes =
+        {
+            "chrome|youtube.com|Linear algebra lecture|Education",
+            "firefox|youtube.com|Live music concert|Fun",
+            "code||Implement project feature|Work",
+            "telegram||Group chat|Social",
+            "taskmgr||Task Manager|Other",
+        };
+        foreach (var probe in probes)
+        {
+            var p = probe.Split('|');
+            Check(
+                starter.Predict(TrainingReview.From(p[0], p[1], p[2], null)) == p[3],
+                "Native prediction agrees with Python fixture for " + p[3]
+            );
+        }
+        Check(
+            state.Model == null && state.Reviews.Count == 0,
+            "Fresh installation awaits manual model training"
+        );
+        state.Model = starter;
+        state.Rules["site:youtube.com"] = "Fun";
+        Logic.Record(
+            state,
+            today.AddHours(12),
+            10,
+            "chrome",
+            "Linear algebra lecture",
+            "youtube.com"
+        );
+        var flagged = state.Activities.Single();
+        Check(
+            flagged.Category == "Fun"
+                && flagged.ModelCategory == "Education"
+                && flagged.NeedsCategoryReview,
+            "New entry keeps the explicit rule and flags the different model suggestion"
+        );
+        flagged.ReviewedCategory = "Fun";
+        Check(
+            !flagged.NeedsCategoryReview,
+            "Confirming the saved category resolves a disagreement"
+        );
+        flagged.ReviewedCategory = null;
+        state.Remember(
+            TrainingReview.From(flagged.App, flagged.Domain, flagged.Title, "Fun"),
+            today
+        );
+        Logic.CompareCategory(state, flagged);
+        Check(
+            !flagged.NeedsCategoryReview,
+            "An exact known review suppresses repeat disagreement prompts"
+        );
+        state.Activities.Clear();
+        state.Reviews.Clear();
+        state.ReviewRevision = 0;
+        state.Rules.Clear();
+        var review = TrainingReview.From(
+            "Chrome",
+            "Example.com",
+            "(3) My class - Google Chrome",
+            "Work"
+        );
+        state.Remember(review, today);
+        state.Remember(
+            TrainingReview.From("chrome", "example.com", "My class", "Education"),
+            today
+        );
+        Check(
+            state.Reviews.Count == 1 && Object.ReferenceEquals(state.Model, starter),
+            "Review edits keep the latest example without retraining the saved model"
+        );
+        state.Rules["site:example.com"] = "Fun";
+        Check(
+            Logic.Classify(state, "chrome", "My class", "example.com") == "Education"
+                && Logic.Classify(state, "chrome", "Another page", "example.com") == "Fun",
+            "Exact review wins while another title retains its explicit site rule"
+        );
+        string folder = Path.Combine(
+            Path.GetTempPath(),
+            "ScreenTime-learning-" + Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var store = new Store(Path.Combine(folder, "activity.json"));
+            store.Save(state);
+            var restored = store.Load();
+            var due = restored.Reviews.Values.ToArray();
+            Check(
+                due.Length == 1 && due[0].Label == "Education",
+                "Latest reviews survive restart and are available for manual training"
+            );
+            restored.Model = PersonalModel.Fit(due);
+            restored.TrainedRevision = due.Max(r => r.Revision);
+            store.Save(restored);
+            File.WriteAllText(store.Path + ".tmp", "incomplete model write");
+            restored = store.Load();
+            Check(
+                restored.TrainedRevision == restored.ReviewRevision
+                    && restored.Model.Predict(
+                        TrainingReview.From("telegram", "", "Group chat", null)
+                    ) == "Social",
+                "Interrupted write preserves committed model and completed training revision"
+            );
+            string csv = Path.Combine(folder, "fixture.csv");
+            File.WriteAllText(
+                csv,
+                "app,domain,title,reviewed_category\r\nchrome,example.com,\"Notes, part one\",Work\r\n"
+                    + "CHROME,example.com,\"Notes, part one - Google Chrome\",Work\r\nchrome,example.com,Unreviewed,\r\n",
+                Encoding.UTF8
+            );
+            Check(
+                ReviewImport.Read(csv).Count == 1,
+                "Import reads quoted CSV, merges normalized duplicates and skips unreviewed rows"
+            );
+            string formulaTitle = "=HYPERLINK(\"https://example.com\",\"open\")";
+            File.WriteAllText(
+                csv,
+                ReviewExport.BuildCsv(
+                    new[]
+                    {
+                        new Activity
+                        {
+                            App = "chrome",
+                            Domain = "example.com",
+                            Title = formulaTitle,
+                            ReviewedCategory = "Other",
+                        },
+                    }
+                ),
+                Encoding.UTF8
+            );
+            Check(
+                File.ReadAllText(csv).Contains("'=HYPERLINK")
+                    && ReviewImport.Read(csv)[0].Title == formulaTitle.ToLowerInvariant(),
+                "CSV export neutralizes spreadsheet formulas and import restores the original training title"
+            );
+            store.DeleteHistory(restored);
+            restored = store.Load();
+            Check(
+                restored.Reviews.Count == 0 && restored.Model == null,
+                "Deleting history clears personal training data and model"
+            );
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     static void Check(bool condition, string name)
     {
         if (!condition)
@@ -84,6 +285,9 @@ class Tests
                 "Redirection is detected when Windows user data is on another drive"
             );
             CrashSaveCheck();
+            LearningChecks();
+            SaveSnapshotChecks();
+            SameDayRestartChecks();
             NewFeatures();
             CalendarChecks();
             AuditChecks();
@@ -196,10 +400,11 @@ class Tests
                 }
             );
             Check(
-                filtered.Activities.Count == 0,
-                "Changing pages on the same website resets the threshold"
+                filtered.Activities.Single().Seconds == 10 && filtered.Activities[0].Title == "",
+                "Changing pages on the same website preserves qualified browser time without saving short pages"
             );
             recorder.Reset();
+            filtered = Fixture();
             recorder.Add(
                 filtered,
                 stamp.AddSeconds(30),
@@ -696,6 +901,81 @@ class Tests
         }
     }
 
+    static void SameDayRestartChecks()
+    {
+        string directory = Path.Combine(
+            Path.GetTempPath(),
+            "ScreenTime-tests-" + Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new Store(Path.Combine(directory, "activity.json"));
+            var morning = new DateTime(2026, 11, 11, 9, 0, 0);
+            var state = Fixture();
+            Logic.Record(state, morning, 10, "editor", "", "");
+            store.Save(state);
+            state = new Store(store.Path).Load();
+            var afternoon = morning.AddHours(5);
+            Logic.Record(state, afternoon, 6, "editor", "", "");
+            Logic.Record(state, afternoon.AddSeconds(4), 4, "game", "", "");
+            store.Save(state);
+            var restarted = new Store(store.Path).Load();
+            Check(
+                restarted.Activities.Sum(a => a.Seconds) == 20
+                    && restarted.Activities.Single(a => a.App == "editor").Seconds == 16,
+                "Two starts on the same calendar day accumulate both visits"
+            );
+
+            // Recreate a power cut after the encrypted file was flushed but before replacement.
+            var staging = new Store(Path.Combine(directory, "staging.json"));
+            Logic.Record(restarted, afternoon.AddSeconds(9), 5, "game", "", "");
+            staging.Save(restarted);
+            File.Copy(staging.Path, store.Path + ".tmp");
+            var recovered = new Store(store.Path).Load();
+            Check(
+                recovered.Activities.Sum(a => a.Seconds) == 25
+                    && new Store(store.Path).Load().Activities.Sum(a => a.Seconds) == 25,
+                "Restart commits a complete pending save even when the previous primary is readable"
+            );
+            Check(!File.Exists(store.Path + ".tmp"), "Recovery consumes the pending save");
+            File.Copy(store.Path + ".bak", store.Path + ".tmp");
+            File.SetLastWriteTimeUtc(store.Path + ".tmp", DateTime.UtcNow.AddHours(1));
+            Check(
+                new Store(store.Path).Load().Activities.Sum(a => a.Seconds) == 25,
+                "An older pending revision cannot roll back the day even if its timestamp is later"
+            );
+            File.WriteAllText(store.Path + ".tmp", "incomplete");
+            Check(
+                new Store(store.Path).Load().Activities.Sum(a => a.Seconds) == 25,
+                "A partial pending write cannot replace a healthy primary"
+            );
+            File.Delete(store.Path + ".tmp");
+
+            var blocked = new Store(Path.Combine(directory, "blocked.json"));
+            File.WriteAllText(blocked.SnapshotDirectory, "fixture blocking backup directory");
+            blocked.Save(state);
+            Logic.Record(state, afternoon.AddSeconds(8), 4, "editor", "", "");
+            blocked.Save(state);
+            Check(
+                blocked.CheckpointWarning != null
+                    && new Store(blocked.Path).Load().Activities.Sum(a => a.Seconds) == 24,
+                "An unavailable daily backup folder cannot block saving the current day"
+            );
+            File.Delete(blocked.SnapshotDirectory);
+            blocked.Save(state);
+            Check(
+                blocked.CheckpointWarning == null
+                    && Directory.GetFiles(blocked.SnapshotDirectory, "*.bin").Length == 1,
+                "Daily backup retries after the folder becomes available"
+            );
+        }
+        finally
+        {
+            RemoveTestDirectory(directory);
+        }
+    }
+
     static void AuditChecks()
     {
         var availability = new TrackingAvailability();
@@ -903,11 +1183,10 @@ class Tests
                 "Deleted activity cannot reappear through rolling recovery"
             );
             var retained = new Store(Path.Combine(directory, "retained.json"));
-            retained.Save(state);
             Directory.CreateDirectory(retained.SnapshotDirectory);
             for (int i = 0; i < 35; i++)
                 File.Copy(
-                    retained.Path,
+                    missing.Path,
                     Path.Combine(
                         retained.SnapshotDirectory,
                         DateTime.Today.AddDays(i - 40).ToString("yyyy-MM-dd") + ".bin"
@@ -1327,14 +1606,82 @@ class Tests
         recorder.Add(state, stamp.AddSeconds(10), 10, pageA);
         recorder.Add(state, stamp.AddSeconds(20), 10, pageB);
         Check(
-            state.Activities.Count == 0,
-            "Changing browser pages resets the custom qualification time"
+            state.Activities.Single().Seconds == 20 && state.Activities[0].Domain == "",
+            "Changing browser pages keeps qualified app time without saving unqualified websites"
         );
         recorder.Add(state, stamp.AddSeconds(30), 10, pageB);
         Check(
-            state.Activities.Single().Domain == "b.example"
-                && state.Activities.Single().Seconds == 20,
-            "Browser pages use the configured minimum independently"
+            state.Activities.Single(a => a.Domain == "b.example").Seconds == 20
+                && state.Activities.Single(a => a.Domain == "").Seconds == 10
+                && state.Activities.Sum(a => a.Seconds) == 30,
+            "Browser pages use the configured minimum independently and never duplicate app time"
+        );
+        state = Fixture();
+        state.MinimumLogSeconds = 50;
+        recorder = new VisitRecorder();
+        for (int i = 0; i < 120; i++)
+            recorder.Add(
+                state,
+                stamp.AddSeconds(i + 1),
+                1,
+                new Snapshot
+                {
+                    App = "chrome",
+                    Title = i % 2 == 0 ? "Changing title" : "",
+                    BrowserMode = BrowserMode.Normal,
+                }
+            );
+        Check(
+            state.Activities.Single().Seconds == 120 && state.Activities[0].Title == "",
+            "Two minutes of flickering browser metadata survive the fifty-second minimum"
+        );
+        state.IncludePrivateWindows = false;
+        recorder.Add(
+            state,
+            stamp.AddSeconds(121),
+            1,
+            new Snapshot { App = "chrome", BrowserMode = BrowserMode.Private }
+        );
+        recorder.Add(state, stamp.AddSeconds(122), 1, pageB);
+        Check(
+            state.Activities.Single().Seconds == 120,
+            "A blocked private window breaks the run and cannot contribute generic app time"
+        );
+        state = Fixture();
+        state.MinimumLogSeconds = 20;
+        recorder = new VisitRecorder();
+        var midnight = stamp.Date.AddDays(1);
+        recorder.Add(state, midnight.AddSeconds(-7), 10, pageA);
+        recorder.Add(state, midnight.AddSeconds(3), 10, pageB);
+        recorder.Add(state, midnight.AddSeconds(13), 10, pageB);
+        Check(
+            state
+                .Activities.Where(a => a.Domain == "b.example")
+                .OrderBy(a => a.Day)
+                .Select(a => a.Seconds)
+                .SequenceEqual(new double[] { 7, 13 })
+                && state.Activities.Sum(a => a.Seconds) == 30,
+            "Page attribution preserves both dates and total time across midnight"
+        );
+        var estimate = new Activity
+        {
+            App = "chrome",
+            Category = "Other",
+            Day = "2026-11-12",
+            Seconds = 600,
+            FromForegroundSamples = true,
+            Domain = "",
+            Title = "",
+        };
+        state.Activities.Add(estimate);
+        Logic.Record(state, new DateTime(2026, 11, 12, 12, 0, 0), 5, "chrome", "", "");
+        Check(
+            estimate.Seconds == 600
+                && ActivityDetails
+                    .Rank(state.Activities, "chrome")
+                    .Single(r => r.Name == "Estimated foreground time")
+                    .Seconds == 600,
+            "Future browser time stays separate from labeled historical estimates"
         );
         state = Fixture();
         state.MinimumLogSeconds = 20;

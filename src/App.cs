@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -24,7 +24,9 @@ namespace ScreenTime
         public string Time { get; set; }
         public string Color { get; set; }
         public string Tooltip { get; set; }
+        public Visibility ReviewVisibility { get; set; }
         public Activity Source;
+        public int RecordCount;
         public double Seconds;
     }
 
@@ -59,8 +61,7 @@ namespace ScreenTime
         private Stopwatch saveClock = Stopwatch.StartNew();
         private string lastError;
         private int refreshTick;
-        private int viewMode = 1,
-            goalIndex;
+        private int viewMode = 1;
         private DateTime selectedDate = DateTime.Today;
         private bool followToday = true;
         private bool refreshing,
@@ -170,6 +171,9 @@ namespace ScreenTime
                     : Path.Combine(UserStorage.DirectoryPath, "activity.json")
             );
             state = store.Load();
+            foreach (var row in state.Activities)
+                Logic.CompareCategory(state, row);
+            state.TrackEvent("App started", 0);
             string startupWarning = null;
             if (!smokeMode)
                 try
@@ -242,14 +246,9 @@ namespace ScreenTime
             Click("CalendarReturnButton", (s, e) =>
                 ShowCalendar(calendarReturnMonth ?? selectedDate)
             );
-            Click("EditGoalsButton", (s, e) => EditGoals());
-            Click("NextGoalButton", (s, e) =>
-            {
-                goalIndex++;
-                Refresh();
-            });
             Click("BackButton", (s, e) => CloseEditor());
             Click("ApplyCategory", (s, e) => ApplyCategory());
+            Click("SaveReviewLabel", (s, e) => SaveReviewLabel());
             Click("CancelCategory", (s, e) =>
             {
                 Find<ListBox>("ActivityList").SelectedItem = null;
@@ -288,7 +287,11 @@ namespace ScreenTime
                     row != null && viewMode != 0 ? Visibility.Visible : Visibility.Collapsed;
                 if (row != null && viewMode != 0)
                 {
-                    Find<ComboBox>("CategoryChoice").SelectedItem = row.Category;
+                    UpdateReviewStatus(row);
+                    Find<ComboBox>("CategoryChoice").SelectedItem =
+                        row.RecordCount == 1
+                            ? row.Source.ReviewedCategory ?? row.Category
+                            : row.Category;
                     Find<TextBlock>("CategoryTarget").Text =
                         "Category for "
                         + (
@@ -621,17 +624,6 @@ namespace ScreenTime
                         }
                         state.Activities[0].Seconds -= 120;
                         state.Excluded.Clear();
-                        state.Goals.Clear();
-                        EditGoals();
-                        window.UpdateLayout();
-                        RenderPreview("preview-goals.png");
-                        var goalsPanel = (StackPanel)Find<ContentControl>("EditorContent").Content;
-                        goalsPanel
-                            .Children.OfType<Button>()
-                            .Single()
-                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        if (state.Goals.Count != 1)
-                            throw new Exception("Cannot add a goal to an empty goal list.");
                         ResourceMonitor.Accumulate(
                             state,
                             new ResourceInterval
@@ -758,6 +750,31 @@ namespace ScreenTime
                         followToday = true;
                         Refresh();
                         CalendarSmoke();
+                        var recent = Find<Grid>("RecentDays");
+                        if (recent.Children.Count != 7)
+                            throw new Exception("Recent history must show seven days.");
+                        ((Button)recent.Children[5]).RaiseEvent(
+                            new RoutedEventArgs(Button.ClickEvent)
+                        );
+                        if (
+                            selectedDate != DateTime.Today.AddDays(-1)
+                            || Find<ComboBox>("RangeBox").SelectedIndex != 0
+                        )
+                            throw new Exception("Recent history did not open the clicked day.");
+                        followToday = true;
+                        Refresh();
+                        ReviewSmoke();
+                        ManualTrainingSmoke();
+                        Autosave();
+                        double trackedBeforeSave = state.Activities[0].Seconds;
+                        state.Activities[0].Seconds += 1;
+                        if (
+                            !TrySave()
+                            || store.Load().Activities[0].Seconds != trackedBeforeSave + 1
+                        )
+                            throw new Exception(
+                                "Explicit save after autosave lost newly tracked time."
+                            );
                         state.Activities.RemoveRange(1, state.Activities.Count - 1);
                         SetView(0);
                         window.UpdateLayout();
@@ -775,6 +792,17 @@ namespace ScreenTime
                         if (!paused)
                             throw new Exception("Pause control failed.");
                         SetView(2);
+                        Find<ListBox>("ActivityList").SelectedIndex = 0;
+                        Find<ComboBox>("CategoryChoice").SelectedItem = "Education";
+                        Find<Button>("SaveReviewLabel")
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        if (
+                            store.Load().Activities[0].ReviewedCategory != "Education"
+                            || state.Activities[0].Category != "Education"
+                        )
+                            throw new Exception(
+                                "Single activity correction did not update and persist."
+                            );
                         Find<ListBox>("ActivityList").SelectedIndex = 0;
                         Find<ComboBox>("CategoryChoice").SelectedItem = "Education";
                         Find<Button>("ApplyCategory")
@@ -917,6 +945,7 @@ namespace ScreenTime
         private void TogglePause()
         {
             paused = !paused;
+            state.TrackEvent(paused ? "Paused by user" : "Resumed by user", 0);
             previous = null;
             visits.Reset();
             ResetResources();
@@ -949,7 +978,22 @@ namespace ScreenTime
                 Show();
             double seconds = elapsed.Elapsed.TotalSeconds;
             elapsed.Restart();
+            if (seconds > 10)
+                state.TrackEvent("Tracking timer delayed; interval skipped", seconds);
             var current = paused || locked ? new Snapshot { Idle = true } : tracker.Sample(state);
+            string reason = paused
+                ? "Paused by user"
+                : availability.Reason
+                    ?? (
+                        current.PrivacyBlocked ? "Browser privacy could not permit recording"
+                        : current.Idle ? "Idle or no measurable foreground window"
+                        : "Recording"
+                    );
+            if (reason != observationReason)
+            {
+                state.TrackEvent(reason, 0);
+                observationReason = reason;
+            }
             if (
                 previous != null
                 && !previous.Idle
@@ -966,7 +1010,7 @@ namespace ScreenTime
             PollResources();
             UpdateStatus();
             if (saveClock.Elapsed >= TimeSpan.FromSeconds(15))
-                Save();
+                Autosave();
             if (window.IsVisible && ++refreshTick % 5 == 0)
                 Refresh();
         }
@@ -978,15 +1022,33 @@ namespace ScreenTime
 
         private bool TrySave()
         {
+            FinishAutosave();
+            var duration = Stopwatch.StartNew();
             try
             {
+                string previousBackupError = store.CheckpointWarning;
                 store.Save(state);
+                if (duration.Elapsed.TotalSeconds > 2)
+                    state.TrackEvent(
+                        "Explicit save blocked interface",
+                        duration.Elapsed.TotalSeconds
+                    );
                 saveClock.Restart();
-                if (
-                    lastError != null
-                    && Find<TextBlock>("Notice").Text == "Activity could not be saved: " + lastError
+                var notice = Find<TextBlock>("Notice");
+                const string backupMessage = "Activity saved. Daily backup could not be created: ";
+                if (store.CheckpointWarning != null)
+                    Notice(backupMessage + store.CheckpointWarning);
+                else if (
+                    (
+                        lastError != null
+                        && notice.Text == "Activity could not be saved: " + lastError
+                    )
+                    || (
+                        previousBackupError != null
+                        && notice.Text == backupMessage + previousBackupError
+                    )
                 )
-                    Find<TextBlock>("Notice").Visibility = Visibility.Collapsed;
+                    notice.Visibility = Visibility.Collapsed;
                 lastError = null;
                 return true;
             }
@@ -997,6 +1059,74 @@ namespace ScreenTime
                 lastError = ex.Message;
                 saveClock.Restart();
                 return false;
+            }
+        }
+
+        private Task<Exception> autosave;
+        private double autosaveSeconds;
+        private string observationReason;
+
+        private void Autosave()
+        {
+            if (autosave != null)
+                return;
+            var snapshot = state.SaveSnapshot();
+            // Reserve this revision before recording resumes on the dispatcher.
+            state.StorageRevision++;
+            saveClock.Restart();
+            autosave = Task.Run(() =>
+            {
+                var duration = Stopwatch.StartNew();
+                try
+                {
+                    store.Save(snapshot);
+                    return (Exception)null;
+                }
+                catch (Exception error)
+                {
+                    return error;
+                }
+                finally
+                {
+                    autosaveSeconds = duration.Elapsed.TotalSeconds;
+                }
+            });
+            var pending = autosave;
+            pending.ContinueWith(task =>
+                window.Dispatcher.BeginInvoke(
+                    new Action(() =>
+                    {
+                        if (autosave == pending)
+                            FinishAutosave();
+                    })
+                )
+            );
+        }
+
+        private void FinishAutosave()
+        {
+            if (autosave == null)
+                return;
+            var error = autosave.GetAwaiter().GetResult();
+            autosave = null;
+            if (autosaveSeconds > 10)
+                state.TrackEvent("Background save took longer than 10 seconds", autosaveSeconds);
+            if (error != null)
+            {
+                lastError = error.Message;
+                Notice("Activity could not be saved: " + error.Message);
+            }
+            else
+            {
+                var notice = Find<TextBlock>("Notice");
+                if (lastError != null && notice.Text == "Activity could not be saved: " + lastError)
+                    notice.Visibility = Visibility.Collapsed;
+                lastError = null;
+                if (store.CheckpointWarning != null)
+                    Notice(
+                        "Activity saved. Daily backup could not be created: "
+                            + store.CheckpointWarning
+                    );
             }
         }
 
@@ -1021,6 +1151,14 @@ namespace ScreenTime
                 )
                 {
                     var sample = resourceTask.Result;
+                    if (
+                        latestResources != null
+                        && sample.MonotonicSeconds - latestResources.MonotonicSeconds > 15
+                    )
+                        state.TrackEvent(
+                            "Resource sampling delayed; interval skipped",
+                            sample.MonotonicSeconds - latestResources.MonotonicSeconds
+                        );
                     liveResources =
                         latestResources == null
                             ? new List<ResourceInterval>()
@@ -1052,7 +1190,10 @@ namespace ScreenTime
                 new Action(() =>
                 {
                     if (availability.Apply(e.Reason))
+                    {
+                        state.TrackEvent("Windows session event · " + e.Reason, 0);
                         ResetObservation();
+                    }
                 })
             );
         }
@@ -1063,7 +1204,10 @@ namespace ScreenTime
                 new Action(() =>
                 {
                     if (availability.Apply(e.Mode))
+                    {
+                        state.TrackEvent("Windows power event · " + e.Mode, 0);
                         ResetObservation();
+                    }
                 })
             );
         }
@@ -1082,6 +1226,7 @@ namespace ScreenTime
         // WPF raises these on the UI thread, before its dispatcher shuts down.
         private void SessionEnding(object sender, SessionEndingCancelEventArgs e)
         {
+            state.TrackEvent("Windows ending session · " + e.ReasonSessionEnding, 0);
             Save();
         }
 
@@ -1093,6 +1238,7 @@ namespace ScreenTime
         private void Quit()
         {
             exiting = true;
+            state.TrackEvent("App quit", 0);
             timer.Stop();
             Save();
             SystemEvents.SessionSwitch -= SessionSwitch;
@@ -1103,6 +1249,60 @@ namespace ScreenTime
             icon.Dispose();
             window.Close();
             Application.Current.Shutdown();
+        }
+
+        private void ExportReviewedLogs()
+        {
+            try
+            {
+                string folder = Path.Combine(UserStorage.DirectoryPath, "exports");
+                Directory.CreateDirectory(folder);
+
+                string destination = Path.Combine(folder, "reviewed-activities.csv");
+                string temporary = destination + ".tmp";
+                string csv = ReviewExport.BuildCsv(state.Activities);
+
+                File.WriteAllText(temporary, csv, new System.Text.UTF8Encoding(true));
+
+                if (File.Exists(destination))
+                    File.Replace(temporary, destination, null);
+                else
+                    File.Move(temporary, destination);
+            }
+            catch (Exception ex)
+            {
+                Notice("CSV export failed. " + ex.Message);
+            }
+        }
+
+        private void SaveReviewLabel()
+        {
+            var row = Find<ListBox>("ActivityList").SelectedItem as ActivityView;
+            var label = Find<ComboBox>("CategoryChoice").SelectedItem as string;
+            if (
+                viewMode != 2
+                || row == null
+                || row.RecordCount != 1
+                || !Logic.Categories.Contains(label)
+            )
+                return;
+            ReviewActivity(row.Source, label);
+            UpdateReviewStatus(row);
+        }
+
+        private void UpdateReviewStatus(ActivityView row)
+        {
+            Find<Button>("SaveReviewLabel").IsEnabled = row.RecordCount == 1;
+            Find<TextBlock>("ReviewStatus").Text =
+                row.RecordCount != 1
+                    ? "This row combines multiple records. Choose a single entry in Day view."
+                : row.Source.NeedsCategoryReview
+                    ? "Review suggested · Saved as "
+                        + row.Source.Category
+                        + " · Model suggests "
+                        + row.Source.ModelCategory
+                : row.Source.ReviewedCategory == null ? "Unreviewed"
+                : "Reviewed as " + row.Source.ReviewedCategory;
         }
 
         private void ApplyCategory()
@@ -1117,21 +1317,21 @@ namespace ScreenTime
             string domain = viewMode == 2 ? row.Source.Domain : "";
             string key = Logic.RuleKey(row.Source.App, domain);
             state.Rules[key] = category;
-            foreach (var activity in state.Activities)
-                activity.Category = Logic.Classify(
-                    state,
-                    activity.App,
-                    activity.Title,
-                    activity.Domain
-                );
+            foreach (
+                var activity in state.Activities.Where(a =>
+                    domain == ""
+                        ? String.Equals(a.App, row.Source.App, StringComparison.OrdinalIgnoreCase)
+                        : String.Equals(a.Domain, domain, StringComparison.OrdinalIgnoreCase)
+                )
+            )
+            {
+                activity.Category = activity.ReviewedCategory
+                    ?? Logic.Classify(state, activity.App, activity.Title, activity.Domain);
+                Logic.CompareCategory(state, activity);
+            }
             Find<ListBox>("ActivityList").SelectedItem = null;
             Save();
             Refresh();
-            Notice(
-                "Category saved for "
-                    + (String.IsNullOrEmpty(domain) ? Friendly(row.Source.App) : domain)
-                    + "."
-            );
         }
 
         private TextBlock Label(string text)
@@ -1197,7 +1397,7 @@ namespace ScreenTime
             panel.Children.Add(minimum);
             panel.Children.Add(
                 Label(
-                    "Default: 10. Choose 0–3600; 0 means no minimum. Shorter visits are ignored. Once a visit qualifies, its time counts from the start. Applies to apps, browser pages and resource sessions; existing history is kept."
+                    "Choose 0–3600 seconds. The default is 10. Use 0 for no minimum. Apps, pages and resource sessions count from the start once they qualify. Switching tabs keeps the browser timer running. Short pages contribute only to the browser total."
                 )
             );
             var save = new Button
@@ -1248,6 +1448,12 @@ namespace ScreenTime
                 state.StartupEnabled
             );
             panel.Children.Add(startup);
+            var autoExport = Check(
+                "Automatically export reviewed logs",
+                state.AutoExportReviewedLogs
+            );
+
+            panel.Children.Add(autoExport);
             panel.Children.Add(
                 Label("Startup uses a stable installed copy in your Windows user folder.")
             );
@@ -1263,6 +1469,32 @@ namespace ScreenTime
             };
             panel.Children.Add(exclusions);
             panel.Children.Add(Label("Data file: " + store.Path));
+            var export = new Button
+            {
+                Content = "Export all activity logs",
+                Margin = new Thickness(0, 10, 0, 8),
+            };
+
+            panel.Children.Add(export);
+            var diagnostics = new Button
+            {
+                Content = "Tracking diagnostics",
+                Margin = new Thickness(0, 8, 0, 8),
+            };
+            diagnostics.Click += (s, e) => ShowTrackingDiagnostics();
+            panel.Children.Add(diagnostics);
+            var import = new Button { Content = "Import reviewed categories from CSV" };
+            import.Click += (s, e) => ImportReviews();
+            panel.Children.Add(import);
+            AddTrainingControls(panel);
+            panel.Children.Add(
+                Label(
+                    "Categories are assigned automatically using your saved model. "
+                        + "Train here to learn from your latest confirmed and corrected activities."
+                )
+            );
+
+            export.Click += (s, e) => ExportReviewedLogs();
             var saveBottom = new Button
             {
                 Content = "Save preferences",
@@ -1324,6 +1556,7 @@ namespace ScreenTime
                     return;
                 }
                 state.StartupEnabled = startup.IsChecked == true;
+                state.AutoExportReviewedLogs = autoExport.IsChecked == true;
                 state.StartupVersion = 1;
                 state.IdleSeconds = seconds;
                 state.MinimumLogSeconds = minimumSeconds;
@@ -1369,6 +1602,7 @@ namespace ScreenTime
                 ResetResources();
                 try
                 {
+                    FinishAutosave();
                     store.DeleteHistory(state);
                     Refresh();
                     Prompt("Recorded history deleted.", "ScreenTime", MessageBoxButton.OK);
@@ -1381,106 +1615,6 @@ namespace ScreenTime
                         MessageBoxButton.OK
                     );
                 }
-            };
-            OpenEditor(panel);
-        }
-
-        private void EditGoals()
-        {
-            showingBackground = false;
-            detailApp = null;
-            var panel = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
-            panel.Children.Add(
-                new TextBlock
-                {
-                    Text = "A little every day",
-                    FontSize = 22,
-                    FontWeight = FontWeights.SemiBold,
-                }
-            );
-            panel.Children.Add(
-                Label(
-                    "Set a total effort estimate and the minutes you could spend each day. Dates are projections, not promises."
-                )
-            );
-            var fields = new List<TextBox[]>();
-            var editableGoals =
-                state.Goals.Count > 0
-                    ? state.Goals
-                    : new List<Goal>
-                    {
-                        new Goal
-                        {
-                            Name = "My goal",
-                            Hours = 20,
-                            Minutes = 30,
-                        },
-                    };
-            foreach (var goal in editableGoals)
-            {
-                panel.Children.Add(Label("Goal"));
-                var name = new TextBox { Text = goal.Name };
-                panel.Children.Add(name);
-                var row = new StackPanel { Orientation = Orientation.Horizontal };
-                var hours = new TextBox { Text = goal.Hours.ToString(), Width = 95 };
-                var minutes = new TextBox
-                {
-                    Text = goal.Minutes.ToString(),
-                    Width = 95,
-                    Margin = new Thickness(16, 0, 0, 0),
-                };
-                panel.Children.Add(Label("Total hours                         Minutes each day"));
-                row.Children.Add(hours);
-                row.Children.Add(minutes);
-                panel.Children.Add(row);
-                fields.Add(new[] { name, hours, minutes });
-            }
-            var save = new Button
-            {
-                Content = "Update my possibilities",
-                Background = Brush("#4CC2FF"),
-                Foreground = Brush("#10242E"),
-                Margin = new Thickness(0, 22, 0, 0),
-            };
-            panel.Children.Add(save);
-            save.Click += (s, e) =>
-            {
-                var goals = new List<Goal>();
-                foreach (var fieldsForGoal in fields)
-                {
-                    double hours;
-                    int minutes;
-                    if (
-                        String.IsNullOrWhiteSpace(fieldsForGoal[0].Text)
-                        || !Double.TryParse(fieldsForGoal[1].Text, out hours)
-                        || Double.IsNaN(hours)
-                        || Double.IsInfinity(hours)
-                        || hours < 0.5
-                        || hours > 10000
-                        || !Int32.TryParse(fieldsForGoal[2].Text, out minutes)
-                        || minutes < 1
-                        || minutes > 720
-                    )
-                    {
-                        Prompt(
-                            "Enter a goal name, 0.5–10,000 hours, and 1–720 minutes per day.",
-                            "Goal",
-                            MessageBoxButton.OK
-                        );
-                        return;
-                    }
-                    goals.Add(
-                        new Goal
-                        {
-                            Name = fieldsForGoal[0].Text.Trim(),
-                            Hours = hours,
-                            Minutes = minutes,
-                        }
-                    );
-                }
-                state.Goals = goals;
-                Save();
-                CloseEditor();
             };
             OpenEditor(panel);
         }

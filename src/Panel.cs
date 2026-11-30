@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -140,6 +140,17 @@ namespace ScreenTime
                     Time = Logic.Duration(s.Seconds),
                     Color = CategoryColor(s.Category),
                     Source = s.Source,
+                    RecordCount = s.RecordCount,
+                    ReviewVisibility =
+                        viewMode == 2
+                        && rows.Any(a =>
+                            a.App == s.Source.App
+                            && a.Domain == s.Source.Domain
+                            && a.Title == s.Source.Title
+                            && a.NeedsCategoryReview
+                        )
+                            ? Visibility.Visible
+                            : Visibility.Collapsed,
                     Detail =
                         viewMode == 0
                             ? (
@@ -175,6 +186,9 @@ namespace ScreenTime
                             Time = Logic.Duration(g.Sum(a => a.Seconds)),
                             Color = CategoryColor(dominant),
                             Detail = "View activity & resources  ›",
+                            ReviewVisibility = g.Any(a => a.NeedsCategoryReview)
+                                ? Visibility.Visible
+                                : Visibility.Collapsed,
                             Tooltip = "Click to see " + Friendly(g.Key) + " details",
                         };
                     })
@@ -192,6 +206,8 @@ namespace ScreenTime
             refreshing = false;
             if (list.SelectedItem == null)
                 Find<StackPanel>("CategoryEditor").Visibility = Visibility.Collapsed;
+            else if (viewMode == 2)
+                UpdateReviewStatus((ActivityView)list.SelectedItem);
             Find<TextBlock>("EmptyLabel").Visibility =
                 views.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             Find<TextBlock>("CurrentLabel").Text =
@@ -201,30 +217,109 @@ namespace ScreenTime
                 : "Only on this PC";
             Find<TextBlock>("EmptyLabel").Text =
                 "No activity in this period.\nUse the arrows or calendar to view saved history.";
-            if (state.Goals.Count > 0)
-            {
-                var goal = state.Goals[goalIndex % state.Goals.Count];
-                Find<TextBlock>("GoalTitle").Text = goal.Name;
-                Find<TextBlock>("GoalProjection").Text =
-                    goal.Minutes
-                    + " min / day  →  "
-                    + Logic
-                        .Project(DateTime.Today, goal.Hours, goal.Minutes)
-                        .ToString("d MMM yyyy");
-                Find<TextBlock>("GoalEstimate").Text = goal.Hours + "h estimate · starting today";
-            }
-            else
-            {
-                Find<TextBlock>("GoalTitle").Text = "Make time for something you love";
-                Find<TextBlock>("GoalProjection").Text = "Add a goal to see a completion estimate.";
-                Find<TextBlock>("GoalEstimate").Text = "";
-            }
+            DrawRecentDays();
             if (showingBackground && detailApp == null)
                 ShowBackground(true);
             if (detailApp != null)
                 ShowAppDetails(detailApp, true);
             if (showingCalendar)
                 RefreshCalendar();
+        }
+
+        private void DrawRecentDays()
+        {
+            DateTime end = selectedDate.Date,
+                start = end.AddDays(-6);
+            string first = start.ToString(
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            string last = end.ToString(
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            var data = state
+                .Activities.Where(a =>
+                    String.CompareOrdinal(a.Day, first) >= 0
+                    && String.CompareOrdinal(a.Day, last) <= 0
+                )
+                .GroupBy(a => a.Day)
+                .ToDictionary(g => g.Key, g => g.Sum(a => a.Seconds));
+            double max = Math.Max(1, data.Values.DefaultIfEmpty(0).Max());
+            Find<TextBlock>("RecentRange").Text =
+                start.ToString("d MMM") + " – " + end.ToString("d MMM");
+            var grid = Find<Grid>("RecentDays");
+            grid.Children.Clear();
+            grid.ColumnDefinitions.Clear();
+            for (int i = 0; i < 7; i++)
+            {
+                grid.ColumnDefinitions.Add(new ColumnDefinition());
+                DateTime date = start.AddDays(i);
+                string key = date.ToString(
+                    "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture
+                );
+                double seconds;
+                data.TryGetValue(key, out seconds);
+                var content = new StackPanel();
+                content.Children.Add(
+                    new TextBlock
+                    {
+                        Text = seconds > 0 ? (seconds / 3600).ToString("0.#") + "h" : "—",
+                        FontSize = 10,
+                        Foreground = Brush("#C6CDD1"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                    }
+                );
+                var track = new Grid { Height = 20, Margin = new Thickness(0, 6, 0, 7) };
+                track.Children.Add(
+                    new Border
+                    {
+                        Width = 22,
+                        CornerRadius = new CornerRadius(4),
+                        Background = Brush("#373B3E"),
+                    }
+                );
+                track.Children.Add(
+                    new Border
+                    {
+                        Width = 22,
+                        Height = seconds > 0 ? Math.Max(3, 20 * seconds / max) : 0,
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        CornerRadius = new CornerRadius(4),
+                        Background = Brush(date == end ? "#4CC2FF" : "#58859A"),
+                    }
+                );
+                content.Children.Add(track);
+                content.Children.Add(
+                    new TextBlock
+                    {
+                        Text = date.ToString("ddd"),
+                        FontSize = 10,
+                        Foreground = Brush(date == end ? "#8BDBFF" : "#9FA9AE"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                    }
+                );
+                var button = new Button
+                {
+                    Content = content,
+                    Background = Brush("Transparent"),
+                    Padding = new Thickness(2),
+                    ToolTip =
+                        date.ToString("D")
+                        + " · "
+                        + (seconds > 0 ? Logic.Duration(seconds) : "No recorded activity"),
+                };
+                button.Click += (s, e) =>
+                {
+                    selectedDate = date;
+                    followToday = date == DateTime.Today;
+                    Find<ComboBox>("RangeBox").SelectedIndex = 0;
+                    Refresh();
+                };
+                Grid.SetColumn(button, i);
+                grid.Children.Add(button);
+            }
         }
 
         private void DrawDonut(List<ActivitySlice> slices, double total)

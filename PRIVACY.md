@@ -1,4 +1,4 @@
-# Privacy
+﻿# Privacy
 
 ScreenTime runs locally. It has no analytics, account, server, advertising SDK, automatic updater, or app network requests. Signing and GitHub Actions are separate developer tools, not app traffic.
 
@@ -8,6 +8,8 @@ ScreenTime runs locally. It has no analytics, account, server, advertising SDK, 
 - Browser page titles and hostnames only if enabled. Complete URLs, URL paths, query strings, page contents, keystrokes and screenshots are not saved. A title can still contain sensitive information.
 - Accessible processes in the current Windows session: observed runtime, CPU execution time, private and total working-set RAM, GPU utilization when available, and app-running session boundaries. Whole-PC CPU, used physical RAM, GPU, and firmware-reported RAM speed accompany sessions. No hardware serial numbers are read.
 - Preferences, app exclusions, category rules and goal estimates.
+- Up to 1,000 recent tracking diagnostics in the encrypted history file, recording timestamps for startup, exit, pause, idle, Windows lock/sleep and delayed observations or saves. Diagnostic events contain no app names or page titles. View them through Settings → Tracking diagnostics. Delete recorded history clears them.
+- Category reviews, locally imported labels, and personal model weights and vocabulary share the encrypted history file and its recovery copies. The trainer uses app names, hostnames and titles. It uses confirmed or corrected labels and a built-in set of fictional examples. Delete recorded history also clears personal training examples and the learned model. CSV exports and imports are ordinary plaintext files and remain wherever you saved them. Exports escape spreadsheet formula prefixes and include a csv_format marker so ScreenTime can restore the original text when importing.
 
 ## Private browsing
 
@@ -19,7 +21,7 @@ Page title/hostname recording also defaults off. Enabling private recording perm
 
 ## Storage and retention
 
-History stays in `%LOCALAPPDATA%\ScreenTime\activity.json` with a rolling `.bak`. The app also keeps up to 30 encrypted daily recovery snapshots in `activity.json.snapshots`, preserving the previous saved state before the first overwrite of each day. This limit applies only to recovery copies, not to history records. Despite the legacy filename, the format is encrypted with Windows DPAPI for the current Windows account. The app migrates readable old JSON and backups in place. Save uses an encrypted temporary file, flushes it, then atomically replaces the main file. Saves occur every 15 seconds and at normal exit, lock and suspend. A sudden power loss can omit activity since the last completed save; measurement gaps are never filled in later.
+History stays in `%LOCALAPPDATA%\ScreenTime\activity.json` with a rolling `.bak`. The app also keeps up to 30 encrypted daily recovery snapshots in `activity.json.snapshots`, capturing the first successful saved state of each day. This limit applies only to recovery copies, not to history records. Despite the legacy filename, the format is encrypted with Windows DPAPI for the current Windows account. The app migrates readable old JSON and backups in place. Save uses an encrypted temporary file, flushes it, then atomically replaces the main file. Background autosaves start on a 15-second cadence, with one save at a time. Snapshot writing adds to the time before the newest data reaches disk. Explicit saves also occur at normal exit, lock and suspend. A sudden power loss can omit activity since the last completed save; measurement gaps are never filled in later.
 
 If the main file cannot be read, ScreenTime tries a completed temporary save, the rolling backup, then dated snapshots from newest to oldest. It preserves an encrypted unreadable copy of the primary file and commits the recovered state before recording again. Recovery is reported in the app; a recovered copy may omit newer activity. If no copy is recoverable, it stops with an error instead of replacing history with an empty file. Do not delete the originals while troubleshooting. A missing main file with an intact backup is recoverable.
 

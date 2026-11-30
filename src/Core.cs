@@ -27,8 +27,35 @@ namespace ScreenTime
         [DataMember]
         public string Category;
 
+        [DataMember(EmitDefaultValue = false)]
+        public string ReviewedCategory;
+
+        [DataMember(EmitDefaultValue = false)]
+        public string ModelCategory;
+
+        [DataMember(EmitDefaultValue = false)]
+        public double ModelConfidence;
+
+        public bool NeedsCategoryReview
+        {
+            get
+            {
+                return ReviewedCategory == null
+                    && Logic.Categories.Contains(ModelCategory)
+                    && (ModelCategory != Category || ModelConfidence < 0.35);
+            }
+        }
+
         [DataMember]
         public double Seconds;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool FromForegroundSamples;
+
+        public Activity SaveSnapshot()
+        {
+            return (Activity)MemberwiseClone();
+        }
     }
 
     [DataContract]
@@ -113,7 +140,73 @@ namespace ScreenTime
         public bool StartupEnabled;
 
         [DataMember]
+        public bool AutoExportReviewedLogs;
+
+        [DataMember]
         public int StartupVersion;
+
+        [DataMember]
+        public long StorageRevision;
+
+        [DataMember]
+        public Dictionary<string, TrainingReview> Reviews =
+            new Dictionary<string, TrainingReview>();
+
+        [DataMember]
+        public PersonalModel Model;
+
+        [DataMember]
+        public long ReviewRevision,
+            TrainedRevision;
+
+        [DataMember]
+        public List<TrackingEvent> TrackingEvents = new List<TrackingEvent>();
+
+        public void TrackEvent(string reason, double seconds)
+        {
+            TrackingEvents.Add(
+                new TrackingEvent
+                {
+                    At = DateTime.Now,
+                    Reason = reason,
+                    Seconds = seconds,
+                }
+            );
+            if (TrackingEvents.Count > 1000)
+                TrackingEvents.RemoveRange(0, TrackingEvents.Count - 1000);
+        }
+
+        public void Remember(TrainingReview review, DateTime edited)
+        {
+            review.EditedDay = edited.ToString(
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            review.Revision = ++ReviewRevision;
+            Reviews[review.Key] = review;
+        }
+
+        public State SaveSnapshot()
+        {
+            var copy = (State)MemberwiseClone();
+            copy.Activities = Activities.Select(a => a.SaveSnapshot()).ToList();
+            copy.Resources = Resources.Select(r => r.SaveSnapshot()).ToList();
+            copy.Sessions = Sessions.Select(r => r.SaveSnapshot()).ToList();
+            copy.Rules = new Dictionary<string, string>(Rules);
+            copy.Reviews = new Dictionary<string, TrainingReview>(Reviews);
+            copy.Excluded = new List<string>(Excluded);
+            copy.Goals = Goals
+                .Select(g => new Goal
+                {
+                    Name = g.Name,
+                    Hours = g.Hours,
+                    Minutes = g.Minutes,
+                })
+                .ToList();
+            copy.TrackingEvents = new List<TrackingEvent>(TrackingEvents);
+            // Reviews and models are replaced when edited or trained, never mutated.
+            return copy;
+        }
 
         [OnDeserializing]
         private void Defaults(StreamingContext context)
@@ -124,6 +217,8 @@ namespace ScreenTime
 
         public void Normalize()
         {
+            if (TrackingEvents == null)
+                TrackingEvents = new List<TrackingEvent>();
             if (Activities == null)
                 Activities = new List<Activity>();
             if (Resources == null)
@@ -150,6 +245,19 @@ namespace ScreenTime
                 || Double.IsInfinity(a.Seconds)
                 || a.Seconds < 0
             );
+            if (Reviews == null)
+            {
+                Reviews = new Dictionary<string, TrainingReview>();
+                foreach (
+                    var a in Activities
+                        .Where(a => Logic.Categories.Contains(a.ReviewedCategory))
+                        .OrderBy(a => a.Day)
+                )
+                    Remember(
+                        TrainingReview.From(a.App, a.Domain, a.Title, a.ReviewedCategory),
+                        DateTime.Today.AddDays(-1)
+                    );
+            }
             Resources.RemoveAll(r =>
                 r == null || String.IsNullOrEmpty(r.App) || String.IsNullOrEmpty(r.Day)
             );
@@ -174,7 +282,9 @@ namespace ScreenTime
             )
                 Rules.Remove(key);
             foreach (var activity in Activities)
-                if (!Logic.Categories.Contains(activity.Category))
+                if (Logic.Categories.Contains(activity.ReviewedCategory))
+                    activity.Category = activity.ReviewedCategory;
+                else if (!Logic.Categories.Contains(activity.Category))
                     activity.Category = Logic.Classify(
                         this,
                         activity.App,
@@ -196,6 +306,7 @@ namespace ScreenTime
     {
         public readonly string Path;
         public string Warning;
+        public string CheckpointWarning { get; private set; }
         private static readonly byte[] Header = Encoding.ASCII.GetBytes("SCREEN-TIME-DPAPI-1\n");
 
         public Store(string path)
@@ -231,59 +342,113 @@ namespace ScreenTime
 
         private IEnumerable<string> Snapshots()
         {
-            return Directory.Exists(SnapshotDirectory)
-                ? Directory.GetFiles(SnapshotDirectory, "*.bin").OrderByDescending(p => p)
-                : Enumerable.Empty<string>();
+            if (Directory.Exists(SnapshotDirectory))
+                foreach (
+                    string path in Directory
+                        .GetFiles(SnapshotDirectory, "*.bin")
+                        .OrderByDescending(p => p)
+                )
+                    yield return path;
         }
 
         public State Load()
         {
-            var candidates = new[] { Path, Path + ".tmp", Path + ".bak" }
-                .Concat(Snapshots())
-                .Where(File.Exists)
-                .ToList();
-            if (candidates.Count == 0)
-            {
-                var fresh = new State();
-                fresh.PrivacyVersion = 1;
-                return fresh;
-            }
             Exception failure = null;
-            foreach (string candidate in candidates)
+            Warning = null;
+            State primary = ReadCandidate(Path, ref failure);
+            string temp = Path + ".tmp";
+            State pending = ReadCandidate(temp, ref failure);
+            if (
+                pending != null
+                && (
+                    primary == null
+                    || pending.StorageRevision > primary.StorageRevision
+                    || (
+                        pending.StorageRevision == 0
+                        && primary.StorageRevision == 0
+                        && File.GetLastWriteTimeUtc(temp) >= File.GetLastWriteTimeUtc(Path)
+                    )
+                )
+            )
             {
-                State result;
-                try
-                {
-                    result = Read(candidate);
-                }
-                catch (Exception ex)
-                {
-                    failure = ex;
-                    continue;
-                }
-                if (candidate != Path)
-                {
-                    Warning =
-                        "History recovered from "
-                        + System.IO.Path.GetFileName(candidate)
-                        + ". Original files were preserved; some recent activity may be missing.";
-                    if (File.Exists(Path))
-                    {
-                        byte[] bytes = File.ReadAllBytes(Path);
-                        File.WriteAllBytes(
-                            Path + ".unreadable-" + Guid.NewGuid().ToString("N"),
-                            IsEncrypted(bytes) ? bytes : Protect(bytes)
-                        );
-                    }
-                    // Commit the recovered state before starting the timer or reusing .tmp.
-                    Save(result, false);
-                }
+                // The flushed file is itself the recovery copy. Never truncate it to reserialize it.
+                if (primary == null)
+                    PreserveUnreadablePrimary();
+                if (File.Exists(Path))
+                    File.Replace(temp, Path, primary == null ? null : Path + ".bak");
+                else
+                    File.Move(temp, Path);
+                Warning = "Recovered the last interrupted save.";
                 SecureExistingFiles();
+                return pending;
+            }
+            if (primary != null)
+            {
+                SecureExistingFiles();
+                return primary;
+            }
+            foreach (string candidate in new[] { Path + ".bak" }.Concat(Snapshots()))
+            {
+                State result = ReadCandidate(candidate, ref failure);
+                if (result == null)
+                    continue;
+                PreserveUnreadablePrimary();
+                Warning =
+                    "History recovered from "
+                    + System.IO.Path.GetFileName(candidate)
+                    + ". Some recent activity may be missing.";
+                Save(result, false);
                 return result;
             }
+            if (failure == null)
+                return new State { PrivacyVersion = 1 };
             throw new InvalidDataException(
                 "History could not be decrypted or recovered. Sign in with the Windows account that created it. Original files were not overwritten.",
                 failure
+            );
+        }
+
+        private State ReadCandidate(string path, ref Exception failure)
+        {
+            try
+            {
+                return Read(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (InvalidDataException ex)
+            {
+                failure = ex;
+            }
+            catch (CryptographicException ex)
+            {
+                failure = ex;
+            }
+            catch (SerializationException ex)
+            {
+                failure = ex;
+            }
+            catch (System.Xml.XmlException ex)
+            {
+                failure = ex;
+            }
+            return null;
+        }
+
+        private void PreserveUnreadablePrimary()
+        {
+            if (!File.Exists(Path))
+                return;
+            byte[] bytes = File.ReadAllBytes(Path);
+            File.WriteAllBytes(
+                Path + ".unreadable-" + Guid.NewGuid().ToString("N"),
+                IsEncrypted(bytes) ? bytes : Protect(bytes)
             );
         }
 
@@ -308,9 +473,8 @@ namespace ScreenTime
         private void Save(State state, bool checkpoint)
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
-            if (checkpoint)
-                CreateCheckpoint();
             var temp = Path + ".tmp";
+            state.StorageRevision++;
             using (var stream = new MemoryStream())
             {
                 new DataContractJsonSerializer(typeof(State)).WriteObject(stream, state);
@@ -333,12 +497,26 @@ namespace ScreenTime
             else
                 File.Move(temp, Path);
             SecureExistingFiles();
+            if (checkpoint)
+            {
+                try
+                {
+                    CreateCheckpoint();
+                    CheckpointWarning = null;
+                }
+                catch (IOException ex)
+                {
+                    CheckpointWarning = ex.Message;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    CheckpointWarning = ex.Message;
+                }
+            }
         }
 
         private void CreateCheckpoint()
         {
-            if (!File.Exists(Path))
-                return;
             string checkpoint = System.IO.Path.Combine(
                 SnapshotDirectory,
                 DateTime.Today.ToString(
@@ -348,12 +526,10 @@ namespace ScreenTime
             );
             if (File.Exists(checkpoint))
                 return;
-            // Only checkpoint a readable state; never enshrine a corrupt primary file.
-            Read(Path);
+            // The primary was just committed from the in-memory state and is already encrypted.
             Directory.CreateDirectory(SnapshotDirectory);
-            byte[] data = File.ReadAllBytes(Path);
             string temp = checkpoint + ".tmp";
-            File.WriteAllBytes(temp, IsEncrypted(data) ? data : Protect(data));
+            File.Copy(Path, temp, true);
             File.Move(temp, checkpoint);
             foreach (string old in Snapshots().Skip(30))
                 File.Delete(old);
@@ -361,6 +537,10 @@ namespace ScreenTime
 
         public void DeleteHistory(State state)
         {
+            state.TrackingEvents.Clear();
+            state.Reviews = new Dictionary<string, TrainingReview>();
+            state.Model = null;
+            state.ReviewRevision = state.TrainedRevision = 0;
             state.Activities.Clear();
             state.Resources.Clear();
             state.Sessions.Clear();
@@ -394,9 +574,11 @@ namespace ScreenTime
                     && !suffix.StartsWith(".unreadable-")
                 )
                     continue;
+                using (var stream = File.OpenRead(file))
+                using (var reader = new BinaryReader(stream))
+                    if (IsEncrypted(reader.ReadBytes(Header.Length)))
+                        continue;
                 byte[] data = File.ReadAllBytes(file);
-                if (IsEncrypted(data))
-                    continue;
                 string encryptedTemp = file + ".encrypting";
                 File.WriteAllBytes(encryptedTemp, Protect(data));
                 File.Replace(encryptedTemp, file, null);
@@ -439,10 +621,24 @@ namespace ScreenTime
         public static string Classify(State state, string app, string title, string domain)
         {
             string category;
+            TrainingReview input = null,
+                reviewed;
+            if (state.Reviews.Count > 0 || state.Model != null)
+            {
+                input = TrainingReview.From(app, domain, title, null);
+                if (state.Reviews.TryGetValue(input.Key, out reviewed))
+                    return reviewed.Label;
+            }
             if (state.Rules.TryGetValue(RuleKey(app, domain), out category))
                 return category;
             if (state.Rules.TryGetValue(RuleKey(app, ""), out category))
                 return category;
+            if (state.Model != null)
+            {
+                category = state.Model.Predict(input);
+                if (category != null)
+                    return category;
+            }
             string text = (app + " " + title + " " + domain).ToLowerInvariant();
             if (
                 Contains(
@@ -538,6 +734,51 @@ namespace ScreenTime
             }.Contains(app.ToLowerInvariant());
         }
 
+        internal static Activity ActivityRow(
+            State state,
+            string day,
+            string app,
+            string title,
+            string domain
+        )
+        {
+            var row = state.Activities.LastOrDefault(a =>
+                !a.FromForegroundSamples
+                && a.Day == day
+                && a.App == app
+                && a.Title == title
+                && a.Domain == domain
+            );
+            if (row == null)
+            {
+                row = new Activity
+                {
+                    Day = day,
+                    App = app,
+                    Title = title,
+                    Domain = domain,
+                    Category = Classify(state, app, title, domain),
+                };
+                CompareCategory(state, row);
+                state.Activities.Add(row);
+            }
+            return row;
+        }
+
+        public static void CompareCategory(State state, Activity row)
+        {
+            var input = TrainingReview.From(row.App, row.Domain, row.Title, null);
+            var prediction =
+                row.FromForegroundSamples
+                || row.ReviewedCategory != null
+                || state.Reviews.ContainsKey(input.Key)
+                || state.Model == null
+                    ? null
+                    : state.Model.PredictDetails(input);
+            row.ModelCategory = prediction == null ? null : prediction.Category;
+            row.ModelConfidence = prediction == null ? 0 : prediction.Confidence;
+        }
+
         public static void Record(
             State state,
             DateTime end,
@@ -545,6 +786,19 @@ namespace ScreenTime
             string app,
             string title,
             string domain
+        )
+        {
+            Record(state, end, seconds, app, title, domain, null);
+        }
+
+        internal static void Record(
+            State state,
+            DateTime end,
+            double seconds,
+            string app,
+            string title,
+            string domain,
+            Dictionary<Activity, double> pageCredit
         )
         {
             if (
@@ -569,27 +823,15 @@ namespace ScreenTime
                     "yyyy-MM-dd",
                     System.Globalization.CultureInfo.InvariantCulture
                 );
-                string category = Classify(state, app, title, domain);
-                var row = state.Activities.LastOrDefault(a =>
-                    a.Day == day
-                    && a.App == app
-                    && a.Title == title
-                    && a.Domain == domain
-                    && a.Category == category
-                );
-                if (row == null)
+                var row = ActivityRow(state, day, app, title, domain);
+                double part = (stop - start).TotalSeconds;
+                row.Seconds += part;
+                if (pageCredit != null)
                 {
-                    row = new Activity
-                    {
-                        Day = day,
-                        App = app,
-                        Title = title,
-                        Domain = domain,
-                        Category = category,
-                    };
-                    state.Activities.Add(row);
+                    double credited;
+                    pageCredit.TryGetValue(row, out credited);
+                    pageCredit[row] = credited + part;
                 }
-                row.Seconds += (stop - start).TotalSeconds;
                 start = stop;
             }
         }

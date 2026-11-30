@@ -28,7 +28,12 @@ namespace ScreenTime
         [DllImport("user32.dll")]
         static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        [DllImport(
+            "user32.dll",
+            CharSet = CharSet.Unicode,
+            EntryPoint = "GetWindowTextW",
+            ExactSpelling = true
+        )]
         static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
 
         [DllImport("user32.dll")]
@@ -102,10 +107,15 @@ namespace ScreenTime
                     }
                     if (Logic.IsBrowser(app))
                     {
+                        if (includePrivate && !captureTitles)
+                            return result;
+                        if (includePrivate)
+                            result.Title = WindowTitle(handle);
                         if (
                             cached != null
                             && cached.Handle == handle
                             && cached.App == app
+                            && (!includePrivate || cached.Title == result.Title)
                             && DateTime.UtcNow - cached.ReadAt < TimeSpan.FromSeconds(4)
                         )
                             result = cached;
@@ -138,20 +148,28 @@ namespace ScreenTime
             snapshot.PrivacyBlocked = !includePrivate;
             try
             {
+                if (includePrivate && !captureTitles)
+                    return snapshot;
+                // With private recording enabled we can read the title before the
+                // optional address lookup. A failed UIA query must not erase it.
+                if (includePrivate)
+                    snapshot.Title = WindowTitle(snapshot.Handle);
                 var controls = BrowserPrivacy.NativeControls(snapshot.Handle);
-                snapshot.BrowserMode = BrowserPrivacy.Inspect(
-                    snapshot.App.ToLowerInvariant(),
-                    controls
-                );
-                snapshot.PrivacyBlocked = !BrowserPrivacy.MayRecord(
-                    snapshot.BrowserMode,
-                    includePrivate
-                );
+                if (!includePrivate)
+                {
+                    snapshot.BrowserMode = BrowserPrivacy.Inspect(
+                        snapshot.App.ToLowerInvariant(),
+                        controls
+                    );
+                    snapshot.PrivacyBlocked = !BrowserPrivacy.MayRecord(
+                        snapshot.BrowserMode,
+                        false
+                    );
+                }
                 if (snapshot.PrivacyBlocked || !captureTitles)
                     return snapshot;
-                var title = new StringBuilder(1024);
-                GetWindowText(snapshot.Handle, title, title.Capacity);
-                snapshot.Title = title.ToString();
+                if (!includePrivate)
+                    snapshot.Title = WindowTitle(snapshot.Handle);
                 // Only native address controls, never descendants of page documents.
                 var bar = controls.FirstOrDefault(c =>
                     c.Current.ControlType == ControlType.Edit
@@ -184,8 +202,8 @@ namespace ScreenTime
             }
             catch
             {
-                snapshot.PrivacyBlocked = !includePrivate;
-                snapshot.Title = "";
+                if (snapshot.PrivacyBlocked)
+                    snapshot.Title = "";
                 snapshot.Domain = "";
             }
             finally
@@ -193,6 +211,13 @@ namespace ScreenTime
                 snapshot.ReadAt = DateTime.UtcNow;
             }
             return snapshot;
+        }
+
+        private static string WindowTitle(IntPtr handle)
+        {
+            var title = new StringBuilder(1024);
+            GetWindowText(handle, title, title.Capacity);
+            return title.ToString();
         }
     }
 }

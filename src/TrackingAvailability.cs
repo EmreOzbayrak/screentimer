@@ -12,6 +12,16 @@ namespace ScreenTime
         {
             get { return sessionLocked || disconnected || suspended; }
         }
+        public string Reason
+        {
+            get
+            {
+                return suspended ? "Windows suspended"
+                    : disconnected ? "Windows session disconnected"
+                    : sessionLocked ? "Windows session locked"
+                    : null;
+            }
+        }
 
         public bool Apply(SessionSwitchReason reason)
         {
