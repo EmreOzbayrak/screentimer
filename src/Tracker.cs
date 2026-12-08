@@ -14,6 +14,7 @@ namespace ScreenTime
             Title = "",
             Domain = "";
         public IntPtr Handle;
+        public uint ProcessId;
         public bool Idle;
         public BrowserMode BrowserMode = BrowserMode.Unknown;
         public bool PrivacyBlocked;
@@ -114,6 +115,7 @@ namespace ScreenTime
                         if (
                             cached != null
                             && cached.Handle == handle
+                            && cached.ProcessId == pid
                             && cached.App == app
                             && (!includePrivate || cached.Title == result.Title)
                             && DateTime.UtcNow - cached.ReadAt < TimeSpan.FromSeconds(4)
@@ -123,7 +125,12 @@ namespace ScreenTime
                             result.PrivacyBlocked = !includePrivate;
                         if (lookup == null && DateTime.UtcNow >= nextLookup)
                         {
-                            var copy = new Snapshot { App = app, Handle = handle };
+                            var copy = new Snapshot
+                            {
+                                App = app,
+                                Handle = handle,
+                                ProcessId = pid,
+                            };
                             nextLookup = DateTime.UtcNow.AddSeconds(2);
                             lookup = Task.Run(() =>
                                 ReadBrowser(copy, captureTitles, includePrivate)
@@ -171,15 +178,7 @@ namespace ScreenTime
                 if (!includePrivate)
                     snapshot.Title = WindowTitle(snapshot.Handle);
                 // Only native address controls, never descendants of page documents.
-                var bar = controls.FirstOrDefault(c =>
-                    c.Current.ControlType == ControlType.Edit
-                    && (
-                        c.Current.AutomationId == "urlbar-input"
-                        || c.Current.Name == "Address and search bar"
-                        || c.Current.Name == "Search or enter address"
-                        || c.Current.Name == "Address bar"
-                    )
-                );
+                var bar = controls.FirstOrDefault(BrowserPrivacy.IsAddressBar);
                 object pattern;
                 if (bar != null && bar.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
                 {

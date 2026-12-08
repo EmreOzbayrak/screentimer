@@ -25,7 +25,7 @@ $publicScreenshots = @(
 )
 foreach ($file in ($Files | Sort-Object -Unique)) {
     $absolute = if ([IO.Path]::IsPathRooted($file)) { $file } else { Join-Path $root $file }
-    if ($file -match '(?i)(^|[\\/])(?:\.env(?:\..*)?|activity\.json.*|[^\\/]*\.(?:pfx|p12|pem|key|dmp)|[^\\/]*(?:credentials|secrets)\.json)$' -and $file -notmatch '\.env\.example$') {
+    if ($file -match '(?i)(^|[\\/])(?:\.env(?:\..*)?|activity\.(?:json|sqlite).*|[^\\/]*\.(?:pfx|p12|pem|key|dmp|bin|csv(?:\.tmp)?|sqlite|db)|[^\\/]*(?:credentials|secrets)\.json)$' -and $file -notmatch '\.env\.example$') {
         $findings += "Private file name: $file"
         continue
     }

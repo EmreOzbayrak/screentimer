@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "ScreenTime window status",
+  "description": "Marks regular Firefox and LibreWolf windows for the local ScreenTime tray app.",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "screentime@emreozbayrak.dev",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "incognito": "not_allowed",
+  "browser_action": { "default_title": "ScreenTime window status" },
+  "background": { "scripts": ["status.js"] }
+}
