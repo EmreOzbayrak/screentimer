@@ -178,7 +178,7 @@ namespace ScreenTime
             panel.Children.Add(calendarHistoryList);
             calendarDays.Clear();
             calendarMonths.Clear();
-            OpenEditor(panel);
+            OpenEditor(panel, "calendar", () => ShowCalendar(calendarMonth));
             showingCalendar = true;
             RefreshCalendar();
         }
@@ -201,7 +201,7 @@ namespace ScreenTime
             followToday = mode == 0 && selectedDate == DateTime.Today;
             Find<ComboBox>("RangeBox").SelectedIndex = mode;
             viewMode = 1;
-            CloseEditor();
+            ReturnToDashboard();
             Find<ScrollViewer>("MainScroll").ScrollToTop();
         }
 

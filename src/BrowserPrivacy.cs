@@ -15,7 +15,11 @@ namespace ScreenTime
     public static class BrowserPrivacy
     {
         // A missing private marker never counts as proof of a normal window.
-        public static BrowserMode Classify(string app, IEnumerable<string> toolbarLabels)
+        public static BrowserMode Classify(
+            string app,
+            IEnumerable<string> toolbarLabels,
+            bool regularWindowIndicator = false
+        )
         {
             string[] labels = toolbarLabels
                 .Where(s => s != null)
@@ -26,20 +30,27 @@ namespace ScreenTime
                     s.Contains("incognito")
                     || s.Contains("inprivate")
                     || s.Contains("private browsing")
-                    || s == "guest"
-                    || s.StartsWith("guest ")
+                    || s.Contains("gizli")
+                    || s.Contains("inkognito")
+                    || s.Contains("prywatn")
+                    || s.Contains("privat")
+                    || s.Contains("gast")
+                    || s.Contains("misafir")
+                    || s.Contains("gość")
+                    || s.Contains("guest")
                 )
             )
                 return BrowserMode.Private;
+            if ((app == "firefox" || app == "librewolf") && regularWindowIndicator)
+                return BrowserMode.Normal;
             if (app != "chrome" && app != "msedge")
                 return BrowserMode.Unknown;
             if (
                 labels.Any(s =>
-                    s == "profile"
-                    || s == "profiles"
-                    || s.StartsWith("profile:")
-                    || s.StartsWith("profile ")
-                    || s.StartsWith("your profile")
+                    (
+                        s.StartsWith("profile:", StringComparison.Ordinal)
+                        || s.StartsWith("profil:", StringComparison.Ordinal)
+                    ) && !String.IsNullOrWhiteSpace(s.Substring(s.IndexOf(':') + 1))
                 )
             )
                 return BrowserMode.Normal;
@@ -79,7 +90,10 @@ namespace ScreenTime
 
         public static BrowserMode Inspect(string app, List<AutomationElement> controls)
         {
+            if ((app == "chrome" || app == "msedge") && !controls.Any(IsAddressBar))
+                return BrowserMode.Unknown;
             var labels = new List<string>();
+            bool regularWindowIndicator = false;
             foreach (var control in controls)
             {
                 if (control.Current.ControlType != ControlType.Button)
@@ -103,10 +117,32 @@ namespace ScreenTime
                 }
                 if (!inToolbar)
                     continue;
+                if (
+                    control.Current.AutomationId == "screentime_emreozbayrak_dev-browser-action"
+                    && (
+                        control.Current.Name == "ScreenTime regular window"
+                        || control.Current.HelpText == "ScreenTime regular window"
+                    )
+                )
+                    regularWindowIndicator = true;
                 labels.Add(control.Current.Name);
                 labels.Add(control.Current.HelpText);
             }
-            return Classify(app, labels);
+            return Classify(app, labels, regularWindowIndicator);
+        }
+
+        public static bool IsAddressBar(AutomationElement c)
+        {
+            if (c.Current.ControlType != ControlType.Edit)
+                return false;
+            string name = c.Current.Name;
+            return c.Current.AutomationId == "urlbar-input"
+                || name == "Address and search bar"
+                || name == "Search or enter address"
+                || name == "Address bar"
+                || name == "Adres ve arama çubuğu"
+                || name == "Adress- und Suchleiste"
+                || name == "Pasek adresu i wyszukiwania";
         }
     }
 }

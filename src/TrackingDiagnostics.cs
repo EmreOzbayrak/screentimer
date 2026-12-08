@@ -14,7 +14,7 @@ namespace ScreenTime
             panel.Children.Add(Heading("Tracking diagnostics"));
             panel.Children.Add(
                 Label(
-                    "Recent tracking state changes and delayed samples. Durations describe skipped intervals. This history begins with version 0.3.2."
+                    "Startup gaps include time when the PC was off. Skipped samples have no recorded activity. Save durations describe storage performance."
                 )
             );
             foreach (var item in state.TrackingEvents.AsEnumerable().Reverse().Take(100))
@@ -26,7 +26,7 @@ namespace ScreenTime
                             + (item.Seconds > 0 ? " · " + item.Seconds.ToString("0.0") + "s" : "")
                     )
                 );
-            OpenEditor(panel);
+            OpenEditor(panel, "diagnostics", ShowTrackingDiagnostics);
         }
     }
 }

@@ -11,52 +11,90 @@ namespace ScreenTime
 {
     public static class ReviewImport
     {
+        public const int MaxExamples = 5000;
+        public const int MaxCharacters = 250000;
+
         public static List<TrainingReview> Read(string path)
         {
-            using (var csv = new TextFieldParser(path, System.Text.Encoding.UTF8, true))
+            using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                csv.TextFieldType = FieldType.Delimited;
-                csv.SetDelimiters(",");
-                csv.TrimWhiteSpace = false;
-                var header = csv.ReadFields() ?? new string[0];
-                int[] indexes = new[] { "app", "domain", "title", "reviewed_category" }
-                    .Select(name => Array.IndexOf(header, name))
-                    .ToArray();
-                if (indexes.Contains(-1))
-                    throw new InvalidDataException(
-                        "Expected app, domain, title and reviewed_category columns."
-                    );
-                int formatColumn = Array.IndexOf(header, "csv_format");
-                var reviews = new Dictionary<string, TrainingReview>();
-                while (!csv.EndOfData)
+                if (input.Length > 4 * 1024 * 1024)
+                    throw new InvalidDataException("CSV exceeds 4 MiB.");
+                using (var csv = new TextFieldParser(input, System.Text.Encoding.UTF8, true))
                 {
-                    var cells = csv.ReadFields();
-                    if (cells.Length != header.Length)
-                        throw new InvalidDataException("A CSV row has the wrong number of fields.");
-                    if (formatColumn >= 0 && cells[formatColumn] == "excel-safe-v1")
-                        for (int i = 0; i < formatColumn; i++)
-                            cells[i] = ReviewExport.RestoreField(cells[i]);
-                    string label = cells[indexes[3]].Trim();
-                    if (label.Length == 0)
-                        continue;
-                    var review = TrainingReview.From(
-                        cells[indexes[0]],
-                        cells[indexes[1]],
-                        cells[indexes[2]],
-                        label
-                    );
-                    if (review.App.Length == 0 || !Logic.Categories.Contains(label))
+                    csv.TextFieldType = FieldType.Delimited;
+                    csv.SetDelimiters(",");
+                    csv.TrimWhiteSpace = false;
+                    var header = csv.ReadFields() ?? new string[0];
+                    int[] indexes = new[] { "app", "domain", "title", "reviewed_category" }
+                        .Select(name => Array.IndexOf(header, name))
+                        .ToArray();
+                    if (
+                        indexes.Contains(-1)
+                        || header.Length > 32
+                        || header.Distinct().Count() != header.Length
+                    )
                         throw new InvalidDataException(
-                            "A reviewed row has an empty app or an unknown category."
+                            "Expected app, domain, title and reviewed_category columns."
                         );
-                    TrainingReview existing;
-                    if (reviews.TryGetValue(review.Key, out existing) && existing.Label != label)
-                        throw new InvalidDataException(
-                            "Two rows have conflicting labels for the same activity."
+                    int formatColumn = Array.IndexOf(header, "csv_format");
+                    var reviews = new Dictionary<string, TrainingReview>();
+                    int rows = 0,
+                        characters = 0;
+                    while (!csv.EndOfData)
+                    {
+                        if (++rows > 25000)
+                            throw new InvalidDataException("CSV exceeds 25,000 rows.");
+                        var cells = csv.ReadFields();
+                        if (cells == null || cells.Length != header.Length)
+                            throw new InvalidDataException(
+                                "A CSV row has the wrong number of fields."
+                            );
+                        if (
+                            cells[indexes[0]].Length > 256
+                            || cells[indexes[1]].Length > 256
+                            || cells[indexes[2]].Length > 1025
+                            || cells[indexes[3]].Length > 32
+                        )
+                            throw new InvalidDataException(
+                                "CSV app or domain exceeds 256 characters, title exceeds 1,025, or category exceeds 32."
+                            );
+                        if (formatColumn >= 0 && cells[formatColumn] == "excel-safe-v1")
+                            for (int i = 0; i < formatColumn; i++)
+                                cells[i] = ReviewExport.RestoreField(cells[i]);
+                        string label = cells[indexes[3]].Trim();
+                        if (label.Length == 0)
+                            continue;
+                        var review = TrainingReview.From(
+                            cells[indexes[0]],
+                            cells[indexes[1]],
+                            cells[indexes[2]],
+                            label
                         );
-                    reviews[review.Key] = review;
+                        if (review.App.Length == 0 || !Logic.Categories.Contains(label))
+                            throw new InvalidDataException(
+                                "A reviewed row has an empty app or an unknown category."
+                            );
+                        TrainingReview existing;
+                        if (
+                            reviews.TryGetValue(review.Key, out existing)
+                            && existing.Label != label
+                        )
+                            throw new InvalidDataException(
+                                "Two rows have conflicting labels for the same activity."
+                            );
+                        if (existing == null)
+                        {
+                            characters += review.Key.Length;
+                            if (reviews.Count >= MaxExamples || characters > MaxCharacters)
+                                throw new InvalidDataException(
+                                    "Import limit is 5,000 distinct reviews and 250,000 characters."
+                                );
+                        }
+                        reviews[review.Key] = review;
+                    }
+                    return reviews.Values.ToList();
                 }
-                return reviews.Values.ToList();
             }
         }
     }
@@ -73,7 +111,9 @@ namespace ScreenTime
             if (trainCategoryButton == null || trainingStatus == null)
                 return;
             trainCategoryButton.IsEnabled = !training;
-            trainCategoryButton.Content = training ? "Training…" : "Train category model";
+            trainCategoryButton.Content = training
+                ? Local("Training…", "Eğitiliyor…")
+                : Local("Train category model", "Kategori modelini eğit");
             int pending = state.Reviews.Values.Count(r => r.Revision > state.TrainedRevision);
             trainingStatus.Text = training
                 ? "Training locally in the background…"
@@ -104,11 +144,14 @@ namespace ScreenTime
                 return;
             var examples = state.Reviews.Values.ToArray();
             var source = state.Reviews;
+            var hints = state.CategoryWords;
             long revision = state.ReviewRevision;
             training = true;
             trainingMessage = null;
             UpdateTrainingStatus();
-            Task.Run(() => PersonalModel.Fit(examples))
+            var incumbent = state.Model;
+            var trainedRevision = state.TrainedRevision;
+            Task.Run(() => ModelReport.Train(examples, incumbent, trainedRevision, hints))
                 .ContinueWith(task =>
                 {
                     // Observe errors even if the app exits before the dispatcher callback.
@@ -119,7 +162,7 @@ namespace ScreenTime
                             training = false;
                             if (exiting)
                                 return;
-                            if (source != state.Reviews)
+                            if (source != state.Reviews || hints != state.CategoryWords)
                             {
                                 trainingMessage =
                                     "Reviews changed during training. Train again when ready.";
@@ -141,13 +184,40 @@ namespace ScreenTime
                             var previousConfidence = state
                                 .Activities.Select(a => a.ModelConfidence)
                                 .ToArray();
-                            state.Model = task.Result;
+                            var candidate = task.Result;
+                            if (
+                                candidate.Item2.Regressed
+                                && Prompt(
+                                    candidate.Item2.Summary()
+                                        + "\nThe current model scored higher. Replace it anyway?",
+                                    "Compare models",
+                                    MessageBoxButton.YesNo
+                                ) != MessageBoxResult.Yes
+                            )
+                            {
+                                trainingMessage =
+                                    "Kept current model. " + candidate.Item2.Summary();
+                                UpdateTrainingStatus();
+                                return;
+                            }
+                            var prior = state.PreviousModel;
+                            long priorRevision = state.PreviousRevision;
+                            var priorReport = state.PreviousReport;
+                            state.PreviousModel = oldModel;
+                            state.PreviousRevision = oldRevision;
+                            state.PreviousReport = state.Report;
+                            state.Report = candidate.Item2;
+                            state.Model = candidate.Item1;
                             state.TrainedRevision = revision;
                             foreach (var row in state.Activities)
                                 Logic.CompareCategory(state, row);
                             if (!TrySave())
                             {
                                 state.Model = oldModel;
+                                state.Report = state.PreviousReport;
+                                state.PreviousModel = prior;
+                                state.PreviousRevision = priorRevision;
+                                state.PreviousReport = priorReport;
                                 state.TrainedRevision = oldRevision;
                                 for (int i = 0; i < previousSuggestions.Length; i++)
                                 {
@@ -158,7 +228,8 @@ namespace ScreenTime
                                     "The new model could not be saved. Click Train category model to try again.";
                             }
                             else
-                                trainingMessage = "Model trained and saved.";
+                                trainingMessage =
+                                    "Model trained and saved. " + state.Report.Summary();
                             UpdateTrainingStatus();
                             Refresh();
                             if (
@@ -175,14 +246,37 @@ namespace ScreenTime
         {
             if (selected.FromForegroundSamples || !Logic.Categories.Contains(label))
                 return false;
-            var review = TrainingReview.From(selected.App, selected.Domain, selected.Title, label);
-            var matches = state
-                .Activities.Where(a =>
+            var review = TrainingReview.ForActivity(state, selected, label);
+            return SaveReview(
+                review,
+                state.Activities.Where(a =>
                     a.Day == selected.Day
                     && !a.FromForegroundSamples
-                    && String.Equals(a.App, selected.App, StringComparison.OrdinalIgnoreCase)
                     && TrainingReview.From(a.App, a.Domain, a.Title, null).Key == review.Key
-                )
+                ),
+                label
+            );
+        }
+
+        private bool CorrectReview(TrainingReview original, string label)
+        {
+            if (!Logic.Categories.Contains(label) || !state.Reviews.ContainsKey(original.Key))
+                return false;
+            var review = TrainingReview.From(original.App, original.Domain, original.Title, label);
+            review.Context = original.Context;
+            return SaveReview(
+                review,
+                state.Activities.Where(a =>
+                    !a.FromForegroundSamples
+                    && TrainingReview.From(a.App, a.Domain, a.Title, null).Key == review.Key
+                ),
+                label
+            );
+        }
+
+        private bool SaveReview(TrainingReview review, IEnumerable<Activity> records, string label)
+        {
+            var matches = records
                 .Select(a => new
                 {
                     Row = a,
@@ -235,7 +329,7 @@ namespace ScreenTime
                 Content = "‹  " + Friendly(app),
                 HorizontalAlignment = HorizontalAlignment.Left,
             };
-            back.Click += (s, e) => ShowAppDetails(app);
+            back.Click += (s, e) => CloseEditor();
             panel.Children.Add(back);
             var days = records.Select(a => a.Day).Distinct().OrderByDescending(d => d).ToArray();
             if (day == null && days.Length == 1)
@@ -283,6 +377,8 @@ namespace ScreenTime
                                 + row.Category
                                 + " · Model suggests "
                                 + row.ModelCategory
+                                + " · "
+                                + row.ModelConfidence.ToString("P0")
                         );
                         suggestion.Foreground = Brush("#F0C078");
                         content.Children.Add(suggestion);
@@ -299,10 +395,13 @@ namespace ScreenTime
                     };
                     choice.SelectionChanged += (s, e) =>
                     {
-                        if (ReviewActivity(row, (string)choice.SelectedItem))
-                            ShowActivityReviews(app, records, day);
-                        else
-                            ShowActivityReviews(app, records, day);
+                        if (!ReviewActivity(row, (string)choice.SelectedItem))
+                            Prompt(
+                                "Could not save your review. " + lastError,
+                                "Review",
+                                MessageBoxButton.OK
+                            );
+                        ShowActivityReviews(app, records, day);
                     };
                     confirm.Click += (s, e) =>
                     {
@@ -315,7 +414,9 @@ namespace ScreenTime
                 }
                 AddTrainingControls(panel, () => ShowActivityReviews(app, records, day));
             }
-            OpenEditor(panel);
+            OpenEditor(panel, "reviews:" + app + ":" + day, () =>
+                ShowActivityReviews(app, records, day)
+            );
         }
 
         private void ImportReviews()
@@ -333,6 +434,18 @@ namespace ScreenTime
                     .Read(dialog.FileName)
                     .Where(r => !state.Reviews.ContainsKey(r.Key))
                     .ToList();
+                if (
+                    additions.Count > 0
+                    && (
+                        state.Reviews.Count + additions.Count > ReviewImport.MaxExamples
+                        || state.Reviews.Keys.Sum(k => (long)k.Length)
+                            + additions.Sum(r => r.Key.Length)
+                            > ReviewImport.MaxCharacters
+                    )
+                )
+                    throw new InvalidDataException(
+                        "Import would exceed the review budget of 5,000 examples or 250,000 characters."
+                    );
                 long previousRevision = state.ReviewRevision;
                 foreach (var row in additions)
                     state.Remember(row, DateTime.Today);

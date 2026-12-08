@@ -1,4 +1,4 @@
-﻿# ScreenTime for Windows
+# ScreenTime for Windows
 
 A native Windows tray app for screen time, calendar history and app resource sessions. Click its clock beside sound and Bluetooth to open a compact dark panel with a circular activity chart. No browser dashboard or account is required.
 
@@ -28,7 +28,25 @@ Click outside the panel, press Escape or × to hide it while tracking continues.
 
 Requires Windows 10/11 with .NET Framework 4.8. Private RAM measurements require a Windows build supporting `PROCESS_MEMORY_COUNTERS_EX2` (Windows 10/11 22H2 with the September 2023 cumulative update or newer). Unsupported measurements say **Unavailable**. No administrator access, NuGet packages or sensor driver is needed. Initial releases are unsigned; see [SECURITY.md](SECURITY.md).
 
+The ZIP installer registers ScreenTime in Windows Installed apps. Uninstalling keeps your history. Signed packages support opt-in update checks at sign-in with `-EnableUpdates`. Unsigned builds require manual updates.
+
+## Insights and recovery
+
+The Windows ZIP includes an experimental Firefox and LibreWolf helper in `browser/firefox`. To test it, open `about:debugging#/runtime/this-firefox`, load `manifest.json` as a temporary add-on, and pin the toolbar button. This developer installation lasts until browser restart. The helper marks regular windows without requesting page access. ScreenTime skips the window if its native toolbar indicator cannot be verified.
+
+**Insights** shows the selected calendar week, active hours, Work and Education peaks, recorded app switches and uninterrupted app runs of at least 20 minutes. Hourly details begin with this version. Select a weekday to inspect its hours. Calendar comparisons include partial periods.
+
+Settings includes a light theme, English or Turkish dashboard navigation after restart, an optional retention limit and **Encrypted backups & recovery**. Restoring a backup saves a manual copy first. Recovery requires the same Windows account. The active-history limit leaves training labels and recovery copies intact.
+
 ## Personal category learning
+
+Review screens keep your scroll position when a category changes. **Back** returns to the previous screen. **Review → Recently reviewed** lists your latest confirmations first. Use **Save correction** to repair a misclick. Corrections update matching saved activities across days without changing their durations, and update the label used in your next training.
+
+**Review → Category word hints** lets you save comma-separated title words or phrases for each category. A few suggested hints are provided for editing. Saving hints leaves the active model in place. **Check accuracy** evaluates temporary models using your saved hints. **Train category model** fits them into your personal model. Hints form extra features whose influence is learned from your reviewed examples and the fictional starter set. Exact reviews and explicit rules keep priority. Hints can lower accuracy, especially broad words such as “Google” or “YouTube”. Clear the fields and retrain to disable them. Compare results on future reviews as well as cross-validation, since repeatedly tuning hints against one test set can overstate improvement.
+
+Open **Review → Model performance & versions** to see how the saved model scores on newly reviewed examples before training. **Check accuracy** runs a local five-fold evaluation on unique reviews. Each example is scored once by a temporary model trained on the other folds. Starter matches are excluded from testing. These checks leave the saved model and pending reviews intact. Flagged examples can overrepresent difficult cases.
+
+**Review** gathers flagged activities across days, prioritizing low confidence. Browse unreviewed examples to get started. New reviews can include a six-hour time band and measured non-browser CPU, GPU and memory bands. After ten fresh unique reviews, training holds out the newest fifth (at least five) for comparison, then refits on all examples. **Model performance & versions** shows validation metrics and lets you switch back one version. A lower validation score prompts for confirmation. These results reflect your selected reviews.
 
 An amber **● Review** marker appears on Apps and Pages when a saved category and the model's suggestion disagree, or the model has low confidence. Open the app's details and choose **Review category** to see both choices. Select the right category or confirm the saved one, then use **Train category model** in the same review view when ready. Training remains manual. Comparisons also refresh when you load history or train a new model.
 
@@ -41,6 +59,10 @@ If time appears missing, open **Settings → Tracking diagnostics** for recent t
 Open an app's details, select **Review category** under a website or activity, and choose a day if several are shown. Changing a category saves immediately and updates that day's totals. Use **Confirm** when the suggested category already fits. An exact reviewed activity takes priority over your website or app defaults. For other activity, ScreenTime uses its local model. Low-confidence results are marked for review. Built-in rules apply while a model is unavailable or has no known input features.
 
 ScreenTime assigns categories automatically using your saved model, with your exact reviews and explicit category rules taking priority. Use **Settings → Train category model** to train locally in the background from a small fictional starter set and all your explicit reviews, including today's changes. Settings shows how many reviewed activities are awaiting training. A fresh installation uses built-in category rules until you train its first model. To start with existing labels, use **Settings → Import reviewed categories from CSV**, then train. Existing personal reviews take priority on import. The Windows executable handles prediction and training offline.
+
+Automatic CSV export includes reviewed activity rows only. Manual full export requires confirmation. Both files are plaintext. Older reviewed exports may contain unreviewed titles. Use **Delete recorded history → Managed CSV files** to remove previous copies.
+
+Imports allow up to 4 MiB, 25,000 rows, 32 columns and 1,025 characters per title. The combined import budget is 5,000 distinct reviews and 250,000 normalized key characters including existing reviews. Oversized files are rejected before labels are applied.
 
 ## Calendar history
 
@@ -58,7 +80,7 @@ Both timing settings appear at the top of Settings. Click **Save preferences** t
 
 When startup is enabled, opening a newer standalone download updates the installed startup copy too. Quit the running app from its tray menu before opening the new EXE. Opening an older download does not replace a newer installed build.
 
-Some packaged launchers redirect Windows user folders into private storage. ScreenTime and its installer detect redirected files and directly returned package-private folders, and stop before changing history or startup. The normal location is `%LOCALAPPDATA%\ScreenTime\activity.json`, outside Codex and outside the executable's `app` subfolder. Open ScreenTime from the Windows Start menu or File Explorer, or run the installer in a normal PowerShell window, to use the same history and preferences as Windows startup.
+Some packaged launchers redirect Windows user folders into private storage. ScreenTime and its installer detect redirected files and directly returned package-private folders, and stop before changing history or startup. The normal location is `%LOCALAPPDATA%\ScreenTime\activity.sqlite`, outside Codex and outside the executable's `app` subfolder. Open ScreenTime from the Windows Start menu or File Explorer, or run the installer in a normal PowerShell window, to use the same history and preferences as Windows startup.
 
 The ring and legend show active time with matching colors for Work, Education, Fun, Social and Other. Switch between Categories, Apps and Pages. Click an app to see ranked websites, resource averages and its sessions. Category overrides apply to future and existing matching activity.
 
@@ -83,9 +105,9 @@ Definitions follow Microsoft's [memory counters](https://learn.microsoft.com/en-
 
 ## Privacy and saving
 
-**Private/incognito recording is off by default.** Unverified browser windows are skipped as well. Page-title/hostname recording and browser resource collection are separate opt-ins, also off by default. Browser resource totals include private subprocesses if enabled. Normal-window verification currently supports recognized English Chrome/Edge profile controls; other browsers or layouts may be skipped. See [PRIVACY.md](PRIVACY.md) for exact behavior and limitations.
+**Private/incognito recording is off by default.** Unverified browser windows are skipped as well. Page-title/hostname recording and browser resource collection are separate opt-ins, also off by default. Browser resource totals include private subprocesses if enabled. Normal-window verification currently supports selected Chrome/Edge toolbar labels in English, German, Turkish and Polish; other browsers or layouts may be skipped. See [PRIVACY.md](PRIVACY.md) for exact behavior and limitations.
 
-History is encrypted for your Windows account with DPAPI, saved every 15 seconds and at normal exit, with atomic replacement and a rolling backup. It is stored in `%LOCALAPPDATA%\ScreenTime\activity.json` (an encrypted file despite its old extension). Readable old data is migrated. If both main and backup are unreadable, the app preserves them and stops instead of wiping history. A sudden power failure can lose the time since the last save. History is retained until you choose **Delete recorded history**, which also clears sessions and backups.
+History is encrypted for your Windows account with DPAPI, saved every 15 seconds and at normal exit, using SQLite transactions and an hourly backup. Existing encrypted `activity.json` files are imported on first use and retained as migration backups. Older versions cannot read new data. **Delete recorded history** lets you select activity, resources, learning, rules, managed exports and recovery copies separately. Privacy permissions are checked against the encrypted `activity.sqlite.privacy` file at startup. Review Settings after recovery.
 
 ## Build and verify
 

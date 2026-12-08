@@ -53,6 +53,17 @@ namespace ScreenTime
                 || suffix.StartsWith(@"\AC\", StringComparison.OrdinalIgnoreCase);
         }
 
+        public static void CheckManagedFolder(string path)
+        {
+            if (
+                Directory.Exists(path)
+                && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0
+            )
+                throw new IOException(
+                    "ScreenTime cannot manage backups or exports through a linked folder."
+                );
+        }
+
         public static void Verify()
         {
             string directory = DirectoryPath;
@@ -64,6 +75,8 @@ namespace ScreenTime
                 string path in new[]
                 {
                     Path.Combine(directory, "activity.json"),
+                    Path.Combine(directory, "activity.sqlite"),
+                    Path.Combine(directory, "activity.sqlite.privacy"),
                     Path.Combine(directory, "app", "ScreenTime.exe"),
                 }
             )

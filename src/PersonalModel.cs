@@ -25,6 +25,47 @@ namespace ScreenTime
         [DataMember]
         public long Revision;
 
+        [DataMember]
+        public bool Relabeled;
+
+        [DataMember(EmitDefaultValue = false)]
+        public string[] Context;
+
+        public static TrainingReview ForActivity(State state, Activity row, string label)
+        {
+            var review = From(row.App, row.Domain, row.Title, label);
+            var features = new List<string>();
+            if (row.HourPlusOne > 0)
+                features.Add("time:" + ((row.HourPlusOne - 1) / 6));
+            if (!Logic.IsBrowser(row.App))
+            {
+                var usage = state.Resources.LastOrDefault(r =>
+                    r.App == row.App && r.Day == row.Day
+                );
+                if (usage != null)
+                {
+                    foreach (var name in new[] { "Cpu", "Gpu", "PrivateRam" })
+                    {
+                        var metric = usage.Metric(name);
+                        if (metric.Seconds < 5)
+                            continue;
+                        double low = name == "PrivateRam" ? 512 : 5;
+                        double high = name == "PrivateRam" ? 2048 : 30;
+                        features.Add(
+                            name
+                                + (
+                                    metric.Average < low ? ":low"
+                                    : metric.Average < high ? ":medium"
+                                    : ":high"
+                                )
+                        );
+                    }
+                }
+            }
+            review.Context = features.ToArray();
+            return review;
+        }
+
         private static readonly Regex Spaces = new Regex(@"\s+");
         private static readonly Regex Counter = new Regex(@"^\(\d+\)\s*");
         private static readonly Regex Browser = new Regex(
@@ -64,6 +105,9 @@ namespace ScreenTime
 
         [DataMember]
         private double[] bias;
+
+        [DataMember(EmitDefaultValue = false)]
+        private Dictionary<string, string> wordHints;
         private static readonly Regex Words = new Regex(@"\b\w\w+\b");
         private static readonly HashSet<string> Stop = new HashSet<string>(
             "a an and are as at be by for from how in is it of on or that the this to with".Split(
@@ -100,6 +144,11 @@ namespace ScreenTime
             var vector = new Dictionary<int, double>();
             Add(vector, "app:" + row.App, 1, fitting);
             Add(vector, "domain:" + row.Domain, 1, fitting);
+            foreach (string label in CategoryWordHints.Matches(wordHints, row.Title))
+                Add(vector, "word-hint:" + label, 0.6, fitting);
+            if (row.Context != null)
+                foreach (string feature in row.Context)
+                    Add(vector, "context:" + feature, 0.35, fitting);
             var terms = Terms(row.Title);
             var known = terms.Keys.Where(idf.ContainsKey).ToArray();
             double norm = 0;
@@ -157,13 +206,16 @@ namespace ScreenTime
             };
         }
 
-        public static PersonalModel Fit(IEnumerable<TrainingReview> personal)
+        public static PersonalModel Fit(
+            IEnumerable<TrainingReview> personal,
+            Dictionary<string, string> hints = null
+        )
         {
             var rows = new Dictionary<string, TrainingReview>();
             foreach (var row in Starter().Concat(personal))
                 rows[row.Key] = row;
             var examples = rows.Values.OrderBy(r => r.Key, StringComparer.Ordinal).ToArray();
-            var model = new PersonalModel();
+            var model = new PersonalModel { wordHints = CategoryWordHints.Clean(hints) };
             foreach (var row in examples)
             foreach (var term in Terms(row.Title).Keys)
                 Increment(model.idf, term);
@@ -176,7 +228,7 @@ namespace ScreenTime
             var counts = labels.GroupBy(c => c).ToDictionary(g => g.Key, g => g.Count());
             model.bias = new double[classes];
             model.weights = Enumerable.Range(0, classes).Select(c => new double[size]).ToArray();
-            // Batch gradient of mean balanced cross-entropy, C=1. Each input has squared norm <= 3.
+            // Batch gradient of mean balanced cross-entropy, C=1. Context contributes at most 0.49 to squared norm.
             for (int epoch = 0; epoch < 10000; epoch++)
             {
                 var grad = model.weights.Select(w => (double[])w.Clone()).ToArray();
@@ -215,7 +267,7 @@ namespace ScreenTime
             return model;
         }
 
-        private static IEnumerable<TrainingReview> Starter()
+        internal static IEnumerable<TrainingReview> Starter()
         {
             string[] lines =
             {

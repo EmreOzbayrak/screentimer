@@ -8,7 +8,7 @@ The Windows executable is **unsigned unless the publisher explicitly signs it**.
 
 For a potential vulnerability, use the repository's private **Report a vulnerability** option when the owner has enabled it. If unavailable, ask the maintainer for a private reporting channel without disclosing sensitive details publicly. Do not post activity files, private page titles, credentials, memory dumps or personal screenshots in issues.
 
-Only the current source version is maintained. There is no automatic updater: obtain updates from the repository owner, verify the release, quit the app and run the included installer. The installer keeps history outside the application directory.
+Only the current source version is maintained. Unsigned builds update manually. The optional signed installer switch `-EnableUpdates` registers a sign-in script that checks GitHub and requires a newer ScreenTime executable with a valid timestamped Authenticode signature and the same public key as the installed app and script. The signed installer checks the executable, installer, updater and uninstaller. The updater verifies SHA-256 and the signature again under a read lock before restarting. Failed verification triggers rollback. Key rotation requires a manual installation. The installer keeps history outside the application directory.
 
 ## Developer checks
 
