@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -182,7 +182,6 @@ namespace ScreenTime
         {
             if (refresh && detailCategory != null && detailCategory.IsDropDownOpen)
                 return;
-            double offset = refresh ? Find<ScrollViewer>("EditorScroll").VerticalOffset : 0;
             object selectedCategory =
                 refresh && detailCategory != null ? detailCategory.SelectedItem : null;
             var oldPanel = refresh
@@ -426,7 +425,7 @@ namespace ScreenTime
                     Logic.CompareCategory(state, row);
                 }
                 Save();
-                ShowAppDetails(app);
+                ShowAppDetails(app, true);
             };
             controls.Children.Add(save);
             panel.Children.Add(controls);
@@ -437,8 +436,7 @@ namespace ScreenTime
             };
             refreshButton.Click += (s, e) => ShowAppDetails(app, true);
             panel.Children.Add(refreshButton);
-            OpenEditor(panel);
-            Find<ScrollViewer>("EditorScroll").ScrollToVerticalOffset(offset);
+            OpenEditor(panel, "details:" + app, () => ShowAppDetails(app));
         }
 
         private ComboBox backgroundSortBox;
@@ -449,7 +447,6 @@ namespace ScreenTime
                 return;
             showingBackground = true;
             detailApp = null;
-            double offset = refresh ? Find<ScrollViewer>("EditorScroll").VerticalOffset : 0;
             var panel = new StackPanel { Margin = new Thickness(0, 0, 8, 8) };
             panel.Children.Add(Heading("Background & resources"));
             panel.Children.Add(
@@ -571,8 +568,7 @@ namespace ScreenTime
                 panel.Children.Add(
                     Label("Some protected or exiting processes could not be measured.")
                 );
-            OpenEditor(panel);
-            Find<ScrollViewer>("EditorScroll").ScrollToVerticalOffset(offset);
+            OpenEditor(panel, "background", () => ShowBackground());
         }
 
         private void AddSessions(StackPanel panel, string app)

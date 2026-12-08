@@ -1,0 +1,29 @@
+[CmdletBinding(SupportsShouldProcess=$true)]
+param()
+$ErrorActionPreference='Stop'
+$folder=Join-Path $env:LOCALAPPDATA 'ScreenTime\app'
+$exe=Join-Path $folder 'ScreenTime.exe'
+if(-not $PSCmdlet.ShouldProcess($folder,'Uninstall ScreenTime and retain encrypted history')){return}
+if(Test-Path -LiteralPath $exe){
+    $proc=Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru
+    if(-not $proc.WaitForExit(10000)){throw 'Could not stop ScreenTime.'}
+    $deadline=[DateTime]::UtcNow.AddSeconds(45)
+    while(Get-Process -Name ScreenTime -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }){
+        if([DateTime]::UtcNow -gt $deadline){throw 'Quit ScreenTime before uninstalling.'}
+        Start-Sleep -Milliseconds 300
+    }
+}
+$run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+foreach($name in @('ScreenTime','ScreenTimeUpdate')){
+    $command=Get-ItemPropertyValue -Path $run -Name $name -ErrorAction SilentlyContinue
+    if($command -and $command.Contains($folder+'\')){Remove-ItemProperty -Path $run -Name $name}
+}
+$shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) 'ScreenTime.lnk'
+if(Test-Path -LiteralPath $shortcut){Remove-Item -LiteralPath $shortcut}
+$key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScreenTime'
+if(Test-Path -LiteralPath $key){Remove-Item -LiteralPath $key}
+foreach($name in @('ScreenTime.exe.config','ScreenTime.exe','update.ps1','uninstall.ps1')){
+    $file=Join-Path $folder $name
+    if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
+}
+Write-Output 'Uninstalled ScreenTime. History stays in the parent folder.'

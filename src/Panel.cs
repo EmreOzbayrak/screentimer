@@ -50,6 +50,9 @@ namespace ScreenTime
 
         private void Refresh()
         {
+            Find<Button>("InboxButton").Content =
+                (state.Activities.Any(a => a.NeedsCategoryReview) ? "● " : "")
+                + Local("Review", "İncele");
             int range = Find<ComboBox>("RangeBox").SelectedIndex;
             if (followToday)
                 selectedDate = DateTime.Today;
@@ -66,9 +69,9 @@ namespace ScreenTime
                     "‹  Calendar · " + calendarReturnMonth.Value.ToString("MMMM yyyy");
             Find<TextBlock>("TotalTime").Text = Logic.Duration(total);
             Find<TextBlock>("ChartCaption").Text =
-                range == 0 ? "day's active time"
-                : range == 1 ? "week's active time"
-                : "month's active time";
+                range == 0 ? Local("day's active time", "günlük süre")
+                : range == 1 ? Local("week's active time", "haftalık süre")
+                : Local("month's active time", "aylık süre");
             var legend = Find<StackPanel>("CategoryLegend");
             legend.Children.Clear();
             foreach (string category in Logic.Categories)
@@ -101,7 +104,7 @@ namespace ScreenTime
                 );
                 var label = new TextBlock
                 {
-                    Text = category,
+                    Text = CategoryName(category),
                     FontSize = 11,
                     Foreground = Brush("#C3C3C3"),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -134,7 +137,10 @@ namespace ScreenTime
                 .OrderByDescending(s => s.Seconds)
                 .Select(s => new ActivityView
                 {
-                    Name = viewMode == 1 ? Friendly(s.Name) : s.Name,
+                    Name =
+                        viewMode == 1 ? Friendly(s.Name)
+                        : viewMode == 0 ? CategoryName(s.Name)
+                        : s.Name,
                     Category = s.Category,
                     Seconds = s.Seconds,
                     Time = Logic.Duration(s.Seconds),
@@ -155,8 +161,9 @@ namespace ScreenTime
                         viewMode == 0
                             ? (
                                 total > 0
-                                    ? Math.Round(100 * s.Seconds / total) + "% of active time"
-                                    : "No activity"
+                                    ? Math.Round(100 * s.Seconds / total)
+                                        + Local("% of active time", "% etkin süre")
+                                    : Local("No activity", "Etkinlik yok")
                             )
                         : viewMode == 1 ? s.Category
                         : s.Category + " · " + Friendly(s.Source.App),
@@ -185,7 +192,10 @@ namespace ScreenTime
                             Seconds = g.Sum(a => a.Seconds),
                             Time = Logic.Duration(g.Sum(a => a.Seconds)),
                             Color = CategoryColor(dominant),
-                            Detail = "View activity & resources  ›",
+                            Detail = Local(
+                                "View activity & resources  ›",
+                                "Etkinlik ve kaynaklar  ›"
+                            ),
                             ReviewVisibility = g.Any(a => a.NeedsCategoryReview)
                                 ? Visibility.Visible
                                 : Visibility.Collapsed,
@@ -211,12 +221,18 @@ namespace ScreenTime
             Find<TextBlock>("EmptyLabel").Visibility =
                 views.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             Find<TextBlock>("CurrentLabel").Text =
-                paused ? "Only on this PC"
-                : previous != null && previous.PrivacyBlocked ? "Browser skipped · privacy setting"
+                paused ? Local("Only on this PC", "Yalnız bu bilgisayarda")
+                : previous != null && previous.PrivacyBlocked
+                    ? Local(
+                        "Browser skipped · privacy setting",
+                        "Tarayıcı atlandı · gizlilik ayarı"
+                    )
                 : previous != null && !previous.Idle ? Friendly(previous.App)
-                : "Only on this PC";
-            Find<TextBlock>("EmptyLabel").Text =
-                "No activity in this period.\nUse the arrows or calendar to view saved history.";
+                : Local("Only on this PC", "Yalnız bu bilgisayarda");
+            Find<TextBlock>("EmptyLabel").Text = Local(
+                "No activity in this period.\nUse the arrows or calendar to view saved history.",
+                "Bu dönemde etkinlik yok.\nGeçmiş için takvimi veya okları kullanın."
+            );
             DrawRecentDays();
             if (showingBackground && detailApp == null)
                 ShowBackground(true);
@@ -229,7 +245,7 @@ namespace ScreenTime
         private void DrawRecentDays()
         {
             DateTime end = selectedDate.Date,
-                start = end.AddDays(-6);
+                start = end < DateTime.MinValue.AddDays(6) ? DateTime.MinValue : end.AddDays(-6);
             string first = start.ToString(
                 "yyyy-MM-dd",
                 System.Globalization.CultureInfo.InvariantCulture
@@ -308,8 +324,16 @@ namespace ScreenTime
                     ToolTip =
                         date.ToString("D")
                         + " · "
-                        + (seconds > 0 ? Logic.Duration(seconds) : "No recorded activity"),
+                        + (
+                            seconds > 0
+                                ? Logic.Duration(seconds)
+                                : Local("No recorded activity", "Kayıt yok")
+                        ),
                 };
+                System.Windows.Automation.AutomationProperties.SetName(
+                    button,
+                    button.ToolTip.ToString()
+                );
                 button.Click += (s, e) =>
                 {
                     selectedDate = date;
@@ -385,24 +409,89 @@ namespace ScreenTime
             }
         }
 
-        private void OpenEditor(StackPanel panel)
+        private sealed class EditorLocation
         {
+            public string Key;
+            public Action Restore;
+            public double Offset;
+            public bool Background;
+            public StackPanel Panel;
+            public Button TrainingButton;
+            public TextBlock TrainingStatus;
+        }
+
+        private readonly Stack<EditorLocation> editorHistory = new Stack<EditorLocation>();
+        private EditorLocation editorLocation;
+        private EditorLocation returningEditor;
+
+        private void OpenEditor(StackPanel panel, string key, Action restore)
+        {
+            var scroll = Find<ScrollViewer>("EditorScroll");
+            bool same = editorLocation != null && editorLocation.Key == key;
+            double offset =
+                returningEditor != null ? returningEditor.Offset
+                : same ? scroll.VerticalOffset
+                : 0;
+            if (returningEditor == null && !same && editorLocation != null)
+            {
+                editorLocation.Offset = scroll.VerticalOffset;
+                editorHistory.Push(editorLocation);
+            }
+            editorLocation = new EditorLocation
+            {
+                Key = key,
+                Restore = restore,
+                Background = showingBackground,
+                Panel = key == "settings" || key == "category-words" ? panel : null,
+                TrainingButton = trainCategoryButton,
+                TrainingStatus = trainingStatus,
+            };
             showingCalendar = false;
             Find<ContentControl>("EditorContent").Content = panel;
             Find<Grid>("EditorPanel").Visibility = Visibility.Visible;
             Find<ScrollViewer>("MainScroll").Visibility = Visibility.Collapsed;
-            Find<ScrollViewer>("EditorScroll").ScrollToTop();
+            window.UpdateLayout();
+            scroll.ScrollToVerticalOffset(offset);
         }
 
         private void CloseEditor()
         {
-            showingCalendar = false;
-            if (detailApp != null && showingBackground)
+            if (editorHistory.Count > 0)
             {
-                detailApp = null;
-                ShowBackground();
+                returningEditor = editorHistory.Pop();
+                showingBackground = returningEditor.Background;
+                try
+                {
+                    if (returningEditor.Panel == null)
+                        returningEditor.Restore();
+                    else
+                    {
+                        detailApp = null;
+                        showingBackground = false;
+                        trainCategoryButton = returningEditor.TrainingButton;
+                        trainingStatus = returningEditor.TrainingStatus;
+                        OpenEditor(
+                            returningEditor.Panel,
+                            returningEditor.Key,
+                            returningEditor.Restore
+                        );
+                        UpdateTrainingStatus();
+                    }
+                }
+                finally
+                {
+                    returningEditor = null;
+                }
                 return;
             }
+            ReturnToDashboard();
+        }
+
+        private void ReturnToDashboard()
+        {
+            editorHistory.Clear();
+            editorLocation = null;
+            showingCalendar = false;
             detailApp = null;
             showingBackground = false;
             Find<ListBox>("ActivityList").SelectedItem = null;

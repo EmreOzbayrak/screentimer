@@ -1,11 +1,60 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace ScreenTime
 {
     public static class ReviewExport
     {
+        public const string ReviewedFile = "reviewed-activities.csv";
+        public const string FullFile = "all-activities.csv";
+
+        public static string Write(
+            string directory,
+            IEnumerable<Activity> activities,
+            bool reviewedOnly
+        )
+        {
+            string folder = Path.Combine(directory, "exports");
+            UserStorage.CheckManagedFolder(folder);
+            Directory.CreateDirectory(folder);
+            string destination = Path.Combine(folder, reviewedOnly ? ReviewedFile : FullFile);
+            string temporary = destination + ".tmp";
+            var rows = reviewedOnly
+                ? activities.Where(a =>
+                    !a.FromForegroundSamples && Logic.Categories.Contains(a.ReviewedCategory)
+                )
+                : activities;
+            try
+            {
+                File.WriteAllText(temporary, BuildCsv(rows), new UTF8Encoding(true));
+                if (File.Exists(destination))
+                    File.Replace(temporary, destination, null);
+                else
+                    File.Move(temporary, destination);
+                return destination;
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+        }
+
+        public static void DeleteManaged(string directory)
+        {
+            var folder = Path.Combine(directory, "exports");
+            UserStorage.CheckManagedFolder(folder);
+            if (!Directory.Exists(folder))
+                return;
+            foreach (var name in new[] { ReviewedFile, FullFile })
+            {
+                File.Delete(Path.Combine(folder, name));
+                File.Delete(Path.Combine(folder, name + ".tmp"));
+            }
+        }
+
         public static string BuildCsv(IEnumerable<Activity> activities)
         {
             var csv = new StringBuilder();

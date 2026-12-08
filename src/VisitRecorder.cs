@@ -17,8 +17,8 @@ namespace ScreenTime
         private int pageStart;
         private readonly List<Tuple<DateTime, double>> pending =
             new List<Tuple<DateTime, double>>();
-        private readonly Dictionary<Activity, double> pageCredit =
-            new Dictionary<Activity, double>();
+        private readonly Dictionary<Activity, double[]> pageCredit =
+            new Dictionary<Activity, double[]>();
 
         public void Reset()
         {
@@ -115,6 +115,7 @@ namespace ScreenTime
                 for (int i = 0; i < pending.Count; i++)
                 {
                     var interval = pending[i];
+                    FocusRun.Record(state, app, interval.Item1, interval.Item2);
                     bool onPage = namedPage && i >= pageStart;
                     Logic.Record(
                         state,
@@ -129,6 +130,8 @@ namespace ScreenTime
                 pending.Clear();
             }
             else
+            {
+                FocusRun.Record(state, app, end, seconds);
                 Logic.Record(
                     state,
                     end,
@@ -138,14 +141,33 @@ namespace ScreenTime
                     domain,
                     namedPage && !qualifiedPage ? pageCredit : null
                 );
+            }
             if (qualifiedPage && pageCredit.Count > 0)
             {
                 // These seconds already contributed to the ring. Move only this visit's share.
                 foreach (var credit in pageCredit)
                 {
-                    credit.Key.Seconds -= credit.Value;
-                    Logic.ActivityRow(state, credit.Key.Day, app, title, domain).Seconds +=
-                        credit.Value;
+                    if (!state.Activities.Contains(credit.Key))
+                        continue;
+                    int first = Array.FindIndex(credit.Value, n => n > 0);
+                    var target = Logic.ActivityRow(
+                        state,
+                        credit.Key.Day,
+                        app,
+                        title,
+                        domain,
+                        first + 1
+                    );
+                    if (target.Hourly == null)
+                        target.Hourly = new double[24];
+                    for (int h = 0; h < 24; h++)
+                    {
+                        credit.Key.Hourly[h] -= credit.Value[h];
+                        target.Hourly[h] += credit.Value[h];
+                    }
+                    double moved = credit.Value.Sum();
+                    credit.Key.Seconds -= moved;
+                    target.Seconds += moved;
                     if (credit.Key.Seconds < 0.000001)
                         state.Activities.Remove(credit.Key);
                 }

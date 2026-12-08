@@ -50,11 +50,23 @@ namespace ScreenTime
         public double Seconds;
 
         [DataMember(EmitDefaultValue = false)]
+        public int HourPlusOne;
+
+        [DataMember(EmitDefaultValue = false)]
+        public double[] Hourly;
+
+        [DataMember(EmitDefaultValue = false)]
+        public bool AwaitingResources;
+
+        [DataMember(EmitDefaultValue = false)]
         public bool FromForegroundSamples;
 
         public Activity SaveSnapshot()
         {
-            return (Activity)MemberwiseClone();
+            var copy = (Activity)MemberwiseClone();
+            if (Hourly != null)
+                copy.Hourly = (double[])Hourly.Clone();
+            return copy;
         }
     }
 
@@ -148,12 +160,18 @@ namespace ScreenTime
         [DataMember]
         public long StorageRevision;
 
+        [DataMember(EmitDefaultValue = false)]
+        public DateTime LastSavedAt;
+
         [DataMember]
         public Dictionary<string, TrainingReview> Reviews =
             new Dictionary<string, TrainingReview>();
 
         [DataMember]
         public PersonalModel Model;
+
+        [DataMember(EmitDefaultValue = false)]
+        public Dictionary<string, string> CategoryWords;
 
         [DataMember]
         public long ReviewRevision,
@@ -183,8 +201,77 @@ namespace ScreenTime
                 System.Globalization.CultureInfo.InvariantCulture
             );
             review.Revision = ++ReviewRevision;
+            review.Relabeled = Reviews.ContainsKey(review.Key);
             Reviews[review.Key] = review;
         }
+
+        public State HeaderCopy()
+        {
+            var copy = (State)MemberwiseClone();
+            copy.Activities = new List<Activity>();
+            copy.Resources = new List<ResourceUsage>();
+            copy.Sessions = new List<ResourceUsage>();
+            return copy;
+        }
+
+        public void ClearHistory()
+        {
+            ClearSelected(true, true, true, true);
+        }
+
+        public void ClearSelected(bool activity, bool resources, bool learning, bool rules)
+        {
+            if (activity)
+            {
+                TrackingEvents.Clear();
+                Activities.Clear();
+                Timeline.Clear();
+            }
+            if (resources)
+            {
+                Resources.Clear();
+                Sessions.Clear();
+            }
+            if (rules)
+                Rules.Clear();
+            if (learning)
+            {
+                Reviews = new Dictionary<string, TrainingReview>();
+                CategoryWords = null;
+                Model = PreviousModel = null;
+                Report = PreviousReport = null;
+                ReviewRevision = TrainedRevision = PreviousRevision = 0;
+                foreach (var row in Activities)
+                {
+                    row.ReviewedCategory = row.ModelCategory = null;
+                    row.ModelConfidence = 0;
+                    row.AwaitingResources = false;
+                }
+            }
+        }
+
+        [DataMember]
+        public PersonalModel PreviousModel;
+
+        [DataMember]
+        public long PreviousRevision;
+
+        [DataMember]
+        public ModelReport Report,
+            PreviousReport;
+
+        [DataMember]
+        public int RetentionDays;
+
+        [DataMember]
+        public List<FocusRun> Timeline = new List<FocusRun>();
+
+        [DataMember]
+        public bool Welcomed,
+            LightTheme;
+
+        [DataMember]
+        public string Language;
 
         public State SaveSnapshot()
         {
@@ -194,6 +281,8 @@ namespace ScreenTime
             copy.Sessions = Sessions.Select(r => r.SaveSnapshot()).ToList();
             copy.Rules = new Dictionary<string, string>(Rules);
             copy.Reviews = new Dictionary<string, TrainingReview>(Reviews);
+            copy.CategoryWords =
+                CategoryWords == null ? null : new Dictionary<string, string>(CategoryWords);
             copy.Excluded = new List<string>(Excluded);
             copy.Goals = Goals
                 .Select(g => new Goal
@@ -204,6 +293,7 @@ namespace ScreenTime
                 })
                 .ToList();
             copy.TrackingEvents = new List<TrackingEvent>(TrackingEvents);
+            copy.Timeline = Timeline.Select(r => r.Copy()).ToList();
             // Reviews and models are replaced when edited or trained, never mutated.
             return copy;
         }
@@ -217,6 +307,10 @@ namespace ScreenTime
 
         public void Normalize()
         {
+            if (Timeline == null)
+                Timeline = new List<FocusRun>();
+            if (RetentionDays < 0 || RetentionDays > 3650)
+                RetentionDays = 0;
             if (TrackingEvents == null)
                 TrackingEvents = new List<TrackingEvent>();
             if (Activities == null)
@@ -306,7 +400,7 @@ namespace ScreenTime
     {
         public readonly string Path;
         public string Warning;
-        public string CheckpointWarning { get; private set; }
+        public string CheckpointWarning { get; protected set; }
         private static readonly byte[] Header = Encoding.ASCII.GetBytes("SCREEN-TIME-DPAPI-1\n");
 
         public Store(string path)
@@ -319,14 +413,14 @@ namespace ScreenTime
             return bytes.Length >= Header.Length && bytes.Take(Header.Length).SequenceEqual(Header);
         }
 
-        private static byte[] Protect(byte[] bytes)
+        protected static byte[] Protect(byte[] bytes)
         {
             return Header
                 .Concat(ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser))
                 .ToArray();
         }
 
-        private static byte[] Unprotect(byte[] bytes)
+        protected static byte[] Unprotect(byte[] bytes)
         {
             return ProtectedData.Unprotect(
                 bytes.Skip(Header.Length).ToArray(),
@@ -340,18 +434,33 @@ namespace ScreenTime
             get { return Path + ".snapshots"; }
         }
 
-        private IEnumerable<string> Snapshots()
+        public static IEnumerable<string> BackupFiles(
+            string folder,
+            bool manual,
+            bool includePending = false
+        )
         {
-            if (Directory.Exists(SnapshotDirectory))
-                foreach (
-                    string path in Directory
-                        .GetFiles(SnapshotDirectory, "*.bin")
-                        .OrderByDescending(p => p)
+            UserStorage.CheckManagedFolder(folder);
+            if (!Directory.Exists(folder))
+                yield break;
+            string pattern = manual ? @"^\d{8}-\d{6}-\d{3}\.bin" : @"^\d{4}-\d{2}-\d{2}\.bin";
+            pattern += includePending ? @"(?:\.tmp)?\z" : @"\z";
+            foreach (var file in Directory.GetFiles(folder, "*.bin*").OrderByDescending(p => p))
+                if (
+                    System.Text.RegularExpressions.Regex.IsMatch(
+                        System.IO.Path.GetFileName(file),
+                        pattern
+                    )
                 )
-                    yield return path;
+                    yield return file;
         }
 
-        public State Load()
+        public IEnumerable<string> Snapshots()
+        {
+            return BackupFiles(SnapshotDirectory, false);
+        }
+
+        public virtual State Load()
         {
             Exception failure = null;
             Warning = null;
@@ -465,7 +574,7 @@ namespace ScreenTime
             }
         }
 
-        public void Save(State state)
+        public virtual void Save(State state)
         {
             Save(state, true);
         }
@@ -515,8 +624,9 @@ namespace ScreenTime
             }
         }
 
-        private void CreateCheckpoint()
+        protected void CreateCheckpoint()
         {
+            UserStorage.CheckManagedFolder(SnapshotDirectory);
             string checkpoint = System.IO.Path.Combine(
                 SnapshotDirectory,
                 DateTime.Today.ToString(
@@ -535,22 +645,13 @@ namespace ScreenTime
                 File.Delete(old);
         }
 
-        public void DeleteHistory(State state)
+        public virtual void DeleteHistory(State state)
         {
-            state.TrackingEvents.Clear();
-            state.Reviews = new Dictionary<string, TrainingReview>();
-            state.Model = null;
-            state.ReviewRevision = state.TrainedRevision = 0;
-            state.Activities.Clear();
-            state.Resources.Clear();
-            state.Sessions.Clear();
+            state.ClearHistory();
             Save(state, false);
             Save(state, false);
-            foreach (string file in Snapshots())
+            foreach (string file in BackupFiles(SnapshotDirectory, false, true))
                 File.Delete(file);
-            if (Directory.Exists(SnapshotDirectory))
-                foreach (string file in Directory.GetFiles(SnapshotDirectory, "*.bin.tmp"))
-                    File.Delete(file);
             foreach (
                 string file in Directory.GetFiles(
                     System.IO.Path.GetDirectoryName(Path),
@@ -618,14 +719,20 @@ namespace ScreenTime
                 : "site:" + domain.ToLowerInvariant();
         }
 
-        public static string Classify(State state, string app, string title, string domain)
+        public static string Classify(
+            State state,
+            string app,
+            string title,
+            string domain,
+            TrainingReview context = null
+        )
         {
             string category;
             TrainingReview input = null,
                 reviewed;
             if (state.Reviews.Count > 0 || state.Model != null)
             {
-                input = TrainingReview.From(app, domain, title, null);
+                input = context ?? TrainingReview.From(app, domain, title, null);
                 if (state.Reviews.TryGetValue(input.Key, out reviewed))
                     return reviewed.Label;
             }
@@ -727,6 +834,7 @@ namespace ScreenTime
                 "chrome",
                 "msedge",
                 "firefox",
+                "librewolf",
                 "brave",
                 "opera",
                 "vivaldi",
@@ -739,7 +847,8 @@ namespace ScreenTime
             string day,
             string app,
             string title,
-            string domain
+            string domain,
+            int hourPlusOne = 0
         )
         {
             var row = state.Activities.LastOrDefault(a =>
@@ -757,24 +866,52 @@ namespace ScreenTime
                     App = app,
                     Title = title,
                     Domain = domain,
-                    Category = Classify(state, app, title, domain),
+                    HourPlusOne = hourPlusOne,
                 };
+                var input = TrainingReview.ForActivity(state, row, null);
+                row.Category = Classify(state, app, title, domain, input);
+                row.AwaitingResources =
+                    state.Model != null
+                    && !IsBrowser(app)
+                    && !input.Context.Any(c => !c.StartsWith("time:"));
                 CompareCategory(state, row);
                 state.Activities.Add(row);
             }
             return row;
         }
 
+        public static void RefreshResourceContext(State state, string app, DateTime date)
+        {
+            if (state.Model == null || String.IsNullOrEmpty(app) || IsBrowser(app))
+                return;
+            string day = date.ToString(
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            var row = state.Activities.LastOrDefault(a =>
+                a.AwaitingResources && a.App == app && a.Day == day
+            );
+            if (row == null)
+                return;
+            var input = TrainingReview.ForActivity(state, row, null);
+            if (!input.Context.Any(c => !c.StartsWith("time:")))
+                return;
+            row.AwaitingResources = false;
+            if (row.ReviewedCategory != null || state.Reviews.ContainsKey(input.Key))
+                return;
+            row.Category = Classify(state, app, row.Title, row.Domain, input);
+            CompareCategory(state, row);
+        }
+
         public static void CompareCategory(State state, Activity row)
         {
-            var input = TrainingReview.From(row.App, row.Domain, row.Title, null);
-            var prediction =
-                row.FromForegroundSamples
-                || row.ReviewedCategory != null
-                || state.Reviews.ContainsKey(input.Key)
-                || state.Model == null
-                    ? null
-                    : state.Model.PredictDetails(input);
+            CategoryPrediction prediction = null;
+            if (!row.FromForegroundSamples && row.ReviewedCategory == null && state.Model != null)
+            {
+                var input = TrainingReview.ForActivity(state, row, null);
+                if (!state.Reviews.ContainsKey(input.Key))
+                    prediction = state.Model.PredictDetails(input);
+            }
             row.ModelCategory = prediction == null ? null : prediction.Category;
             row.ModelConfidence = prediction == null ? 0 : prediction.Confidence;
         }
@@ -798,7 +935,7 @@ namespace ScreenTime
             string app,
             string title,
             string domain,
-            Dictionary<Activity, double> pageCredit
+            Dictionary<Activity, double[]> pageCredit
         )
         {
             if (
@@ -818,19 +955,24 @@ namespace ScreenTime
             DateTime start = end.AddSeconds(-seconds);
             while (start < end)
             {
-                var stop = end < start.Date.AddDays(1) ? end : start.Date.AddDays(1);
+                var boundary = start.Date.AddHours(start.Hour + 1);
+                var stop = end < boundary ? end : boundary;
                 string day = start.ToString(
                     "yyyy-MM-dd",
                     System.Globalization.CultureInfo.InvariantCulture
                 );
-                var row = ActivityRow(state, day, app, title, domain);
+                var row = ActivityRow(state, day, app, title, domain, start.Hour + 1);
                 double part = (stop - start).TotalSeconds;
                 row.Seconds += part;
+                if (row.Hourly == null)
+                    row.Hourly = new double[24];
+                row.Hourly[start.Hour] += part;
                 if (pageCredit != null)
                 {
-                    double credited;
-                    pageCredit.TryGetValue(row, out credited);
-                    pageCredit[row] = credited + part;
+                    double[] credited;
+                    if (!pageCredit.TryGetValue(row, out credited))
+                        pageCredit[row] = credited = new double[24];
+                    credited[start.Hour] += part;
                 }
                 start = stop;
             }

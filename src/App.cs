@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -157,7 +157,7 @@ namespace ScreenTime
 
         private static Brush Brush(string hex)
         {
-            return (Brush)new BrushConverter().ConvertFromString(hex);
+            return (Brush)new BrushConverter().ConvertFromString(Palette(hex));
         }
 
         private void Run(string[] args)
@@ -165,12 +165,30 @@ namespace ScreenTime
             smokeMode = args.Contains("--smoke-test");
             if (!smokeMode)
                 UserStorage.Verify();
-            store = new Store(
+            store = new HistoryStore(
                 smokeMode
-                    ? Path.Combine(Path.GetTempPath(), "ScreenTime-smoke", "activity.json")
-                    : Path.Combine(UserStorage.DirectoryPath, "activity.json")
+                    ? Path.Combine(
+                        Path.GetTempPath(),
+                        "ScreenTime-smoke",
+                        Guid.NewGuid().ToString("N")
+                    )
+                    : UserStorage.DirectoryPath
             );
             state = store.Load();
+            if (smokeMode && args.Contains("--light-preview"))
+            {
+                state.LightTheme = true;
+                state.Language = "tr";
+            }
+            FocusRun.Trim(state, DateTime.Today);
+            if (
+                state.LastSavedAt != default(DateTime)
+                && (DateTime.Now - state.LastSavedAt).TotalSeconds > 30
+            )
+                state.TrackEvent(
+                    "Gap since last completed save",
+                    (DateTime.Now - state.LastSavedAt).TotalSeconds
+                );
             foreach (var row in state.Activities)
                 Logic.CompareCategory(state, row);
             state.TrackEvent("App started", 0);
@@ -210,7 +228,8 @@ namespace ScreenTime
                     .GetExecutingAssembly()
                     .GetManifestResourceStream("Dashboard.xaml")
             )
-                window = (Window)XamlReader.Load(stream);
+                window = Dashboard(stream, state);
+            AccessibleDashboard();
             window.Closing += (s, e) =>
             {
                 if (!exiting)
@@ -241,6 +260,8 @@ namespace ScreenTime
             Click("AppsButton", (s, e) => SetView(1));
             Click("PagesButton", (s, e) => SetView(2));
             Click("SettingsButton", (s, e) => Settings());
+            Click("InboxButton", (s, e) => Inbox());
+            Click("InsightsButton", (s, e) => Insights(selectedDate));
             Click("BackgroundButton", (s, e) => ShowBackground());
             Click("CalendarButton", (s, e) => ShowCalendar(selectedDate));
             Click("CalendarReturnButton", (s, e) =>
@@ -502,7 +523,9 @@ namespace ScreenTime
                             .Text = "Example.EXE";
                         settingsPanel
                             .Children.OfType<Button>()
-                            .First(b => (string)b.Content == "Save preferences")
+                            .First(b =>
+                                (string)b.Content == Local("Save preferences", "Tercihleri kaydet")
+                            )
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         if (
                             state.IdleSeconds != 0
@@ -525,8 +548,8 @@ namespace ScreenTime
                             .Text = "50";
                         using (
                             var lockedTemp = new FileStream(
-                                store.Path + ".tmp",
-                                FileMode.Create,
+                                store.Path,
+                                FileMode.Open,
                                 FileAccess.ReadWrite,
                                 FileShare.None
                             )
@@ -534,7 +557,10 @@ namespace ScreenTime
                         {
                             settingsPanel
                                 .Children.OfType<Button>()
-                                .First(b => (string)b.Content == "Save preferences")
+                                .First(b =>
+                                    (string)b.Content
+                                    == Local("Save preferences", "Tercihleri kaydet")
+                                )
                                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                             if (
                                 Find<Grid>("EditorPanel").Visibility != Visibility.Visible
@@ -547,7 +573,6 @@ namespace ScreenTime
                             )
                                 throw new Exception("A failed settings save was hidden.");
                         }
-                        File.Delete(store.Path + ".tmp");
                         if (store.Load().MinimumLogSeconds != 25)
                             throw new Exception("A failed save changed persisted preferences.");
                         settingsPanel
@@ -556,7 +581,9 @@ namespace ScreenTime
                             .Text = "25";
                         settingsPanel
                             .Children.OfType<Button>()
-                            .First(b => (string)b.Content == "Save preferences")
+                            .First(b =>
+                                (string)b.Content == Local("Save preferences", "Tercihleri kaydet")
+                            )
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         if (
                             Find<Grid>("EditorPanel").Visibility != Visibility.Collapsed
@@ -699,7 +726,8 @@ namespace ScreenTime
                             !livePanel
                                 .Children.OfType<Grid>()
                                 .Any(g =>
-                                    g.Children.OfType<TextBlock>().Any(t => t.Text == "6.00 GiB")
+                                    g.Children.OfType<TextBlock>()
+                                        .Any(t => t.Text == 6.0.ToString("0.00") + " GiB")
                                 )
                         )
                             throw new Exception(
@@ -765,6 +793,7 @@ namespace ScreenTime
                         Refresh();
                         ReviewSmoke();
                         ManualTrainingSmoke();
+                        ReviewNavigationSmoke();
                         Autosave();
                         double trackedBeforeSave = state.Activities[0].Seconds;
                         state.Activities[0].Seconds += 1;
@@ -809,6 +838,60 @@ namespace ScreenTime
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         if (state.Activities[0].Category != "Education")
                             throw new Exception("Inline category editing failed.");
+                        state.Activities.Add(
+                            new Activity
+                            {
+                                App = "demo",
+                                Day = day,
+                                Category = "Work",
+                                ModelCategory = "Fun",
+                                ModelConfidence = .31,
+                                Seconds = 1500,
+                            }
+                        );
+                        FocusRun.Record(state, "demo", DateTime.Today.AddHours(11), 1500);
+                        Insights(selectedDate);
+                        RenderPreview("preview-insights.png");
+                        Inbox(true);
+                        RenderPreview("preview-inbox.png");
+                        ModelDashboard();
+                        var scorePanel = (StackPanel)Find<ContentControl>("EditorContent").Content;
+                        var checkAccuracy = scorePanel.Children.OfType<Button>().First();
+                        var savedModel = state.Model;
+                        long trained = state.TrainedRevision;
+                        checkAccuracy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var scoreDeadline = DateTime.UtcNow.AddSeconds(15);
+                        while (accuracyCheck != null && DateTime.UtcNow < scoreDeadline)
+                            window.Dispatcher.Invoke(
+                                DispatcherPriority.ApplicationIdle,
+                                new Action(() => { })
+                            );
+                        if (
+                            accuracyCheck != null
+                            || !checkAccuracy.IsEnabled
+                            || state.Model != savedModel
+                            || state.TrainedRevision != trained
+                            || !scorePanel
+                                .Children.OfType<StackPanel>()
+                                .Any(p => p.Children.OfType<Border>().Any())
+                        )
+                            throw new Exception(
+                                "On-demand model check failed or changed the saved model."
+                            );
+                        RenderPreview("preview-accuracy.png");
+                        DeletionPage();
+                        var deletion = (StackPanel)Find<ContentControl>("EditorContent").Content;
+                        var options = deletion.Children.OfType<CheckBox>().ToList();
+                        if (options.Count != 6 || options.Any(c => c.IsChecked == true))
+                            throw new Exception("Deletion must start with six unselected groups.");
+                        deletion
+                            .Children.OfType<Button>()
+                            .First()
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        if (options.Any(c => c.IsChecked != true))
+                            throw new Exception("Select all missed a deletion group.");
+                        RenderPreview("preview-deletion.png");
+                        CloseEditor();
                         smokeMode = false;
                         var focusTest = new Window
                         {
@@ -926,6 +1009,11 @@ namespace ScreenTime
             window.WindowState = WindowState.Normal;
             window.Activate();
             Refresh();
+            if (!state.Welcomed && !smokeMode)
+            {
+                state.Welcomed = true;
+                Welcome();
+            }
         }
 
         private void SetView(int mode)
@@ -956,14 +1044,17 @@ namespace ScreenTime
         private void UpdateStatus()
         {
             string status =
-                lastError != null ? "Save failed"
-                : paused ? "Paused"
-                : locked ? "Away"
-                : previous != null && previous.PrivacyBlocked ? "Browser skipped"
-                : previous == null || previous.Idle ? "Ready"
-                : "Tracking";
+                lastError != null ? Local("Save failed", "Kayıt başarısız")
+                : paused ? Local("Paused", "Duraklatıldı")
+                : locked ? Local("Away", "Uzakta")
+                : previous != null && previous.PrivacyBlocked
+                    ? Local("Browser skipped", "Tarayıcı atlandı")
+                : previous == null || previous.Idle ? Local("Ready", "Hazır")
+                : Local("Tracking", "Kaydediliyor");
             Find<TextBlock>("TrackingStatus").Text = "● " + status;
-            Find<Button>("PauseButton").Content = paused ? "Resume" : "Pause";
+            Find<Button>("PauseButton").Content = paused
+                ? Local("Resume", "Sürdür")
+                : Local("Pause", "Duraklat");
             tray.Text = "ScreenTime • " + status;
         }
 
@@ -1070,6 +1161,7 @@ namespace ScreenTime
         {
             if (autosave != null)
                 return;
+            FocusRun.Trim(state, DateTime.Today);
             var snapshot = state.SaveSnapshot();
             // Reserve this revision before recording resumes on the dispatcher.
             state.StorageRevision++;
@@ -1165,6 +1257,8 @@ namespace ScreenTime
                             : ResourceMonitor.Compare(latestResources, sample);
                     latestResources = sample;
                     resources.Accept(state, latestResources);
+                    if (previous != null && !previous.Idle && !previous.PrivacyBlocked)
+                        Logic.RefreshResourceContext(state, previous.App, DateTime.Today);
                 }
                 resourceTask = null;
             }
@@ -1251,23 +1345,17 @@ namespace ScreenTime
             Application.Current.Shutdown();
         }
 
-        private void ExportReviewedLogs()
+        private void ExportReviewedLogs(bool reviewedOnly = true)
         {
             try
             {
-                string folder = Path.Combine(UserStorage.DirectoryPath, "exports");
-                Directory.CreateDirectory(folder);
-
-                string destination = Path.Combine(folder, "reviewed-activities.csv");
-                string temporary = destination + ".tmp";
-                string csv = ReviewExport.BuildCsv(state.Activities);
-
-                File.WriteAllText(temporary, csv, new System.Text.UTF8Encoding(true));
-
-                if (File.Exists(destination))
-                    File.Replace(temporary, destination, null);
-                else
-                    File.Move(temporary, destination);
+                var destination = ReviewExport.Write(
+                    Path.GetDirectoryName(store.Path),
+                    state.Activities,
+                    reviewedOnly
+                );
+                if (!reviewedOnly)
+                    Prompt("Saved to " + destination, "Activity export", MessageBoxButton.OK);
             }
             catch (Exception ex)
             {
@@ -1364,7 +1452,7 @@ namespace ScreenTime
             panel.Children.Add(
                 new TextBlock
                 {
-                    Text = "Settings",
+                    Text = Local("Settings", "Ayarlar"),
                     FontSize = 22,
                     FontWeight = FontWeights.SemiBold,
                 }
@@ -1376,7 +1464,30 @@ namespace ScreenTime
                         + " · Changes apply when you save."
                 )
             );
-            panel.Children.Add(Label("Inactivity timeout in seconds · 0 = always count"));
+            var lightMode = Check(Local("Light theme", "Açık tema"), state.LightTheme);
+            panel.Children.Add(lightMode);
+            panel.Children.Add(
+                Label(
+                    Local(
+                        "Dashboard language · Appearance changes after restart",
+                        "Panel dili · Yeniden başlatınca uygulanır"
+                    )
+                )
+            );
+            var language = new ComboBox
+            {
+                ItemsSource = new[] { "English", "Türkçe" },
+                SelectedIndex = state.Language == "tr" ? 1 : 0,
+            };
+            panel.Children.Add(language);
+            panel.Children.Add(
+                Label(
+                    Local(
+                        "Inactivity timeout in seconds · 0 = always count",
+                        "Hareketsizlik süresi · 0 = her zaman say"
+                    )
+                )
+            );
             var idle = new TextBox
             {
                 Name = "IdleTimeoutInput",
@@ -1388,7 +1499,14 @@ namespace ScreenTime
                     "Use 0 to keep counting without mouse or keyboard input. Manual pause, Windows lock and sleep still stop tracking."
                 )
             );
-            panel.Children.Add(Label("Minimum time before logging · seconds"));
+            panel.Children.Add(
+                Label(
+                    Local(
+                        "Minimum time before logging · seconds",
+                        "Kayıt için en kısa süre · saniye"
+                    )
+                )
+            );
             var minimum = new TextBox
             {
                 Name = "MinimumLogInput",
@@ -1402,7 +1520,7 @@ namespace ScreenTime
             );
             var save = new Button
             {
-                Content = "Save preferences",
+                Content = Local("Save preferences", "Tercihleri kaydet"),
                 Background = Brush("#4CC2FF"),
                 Foreground = Brush("#10242E"),
                 Margin = new Thickness(0, 12, 0, 8),
@@ -1418,19 +1536,28 @@ namespace ScreenTime
             panel.Children.Add(saveStatus);
             panel.Children.Add(
                 Label(
-                    "History is encrypted for your Windows account and stays on this PC. Days, weeks and months are kept until you delete them."
+                    "History is encrypted for your Windows account. Set a retention period below or keep all recorded days."
                 )
             );
-            var titles = Check("Record browser page titles and website names", state.CaptureTitles);
+            var titles = Check(
+                Local(
+                    "Record browser page titles and website names",
+                    "Sayfa başlıklarını ve site adlarını kaydet"
+                ),
+                state.CaptureTitles
+            );
             panel.Children.Add(titles);
             var privateWindows = Check(
-                "Record incognito / private browser windows",
+                Local(
+                    "Record incognito / private browser windows",
+                    "Gizli tarayıcı pencerelerini kaydet"
+                ),
                 state.IncludePrivateWindows
             );
             panel.Children.Add(privateWindows);
             panel.Children.Add(
                 Label(
-                    "Both are off by default. With private recording off, unverified browser windows are skipped too. Detection currently verifies supported English Chrome / Edge profile controls; other browsers may be skipped. Titles may contain personal information. Full URLs are never saved."
+                    "Both are off by default. Unverified windows are skipped with private recording off. Firefox and LibreWolf need the optional pinned window status add-on. Titles may contain personal information. Full URLs are never saved."
                 )
             );
             var browserResources = Check(
@@ -1444,16 +1571,27 @@ namespace ScreenTime
                 )
             );
             var startup = Check(
-                "Start in the tray when I sign in to Windows",
+                Local(
+                    "Start in the tray when I sign in to Windows",
+                    "Windows açılınca sistem tepsisinde başlat"
+                ),
                 state.StartupEnabled
             );
             panel.Children.Add(startup);
             var autoExport = Check(
-                "Automatically export reviewed logs",
+                Local(
+                    "Automatically export reviewed logs",
+                    "İncelenen kayıtları otomatik dışa aktar"
+                ),
                 state.AutoExportReviewedLogs
             );
 
             panel.Children.Add(autoExport);
+            panel.Children.Add(
+                Label(
+                    "Automatic export writes confirmed rows to exports\\reviewed-activities.csv in plain text. Older exports may contain unreviewed activity. Remove them under Delete recorded history."
+                )
+            );
             panel.Children.Add(
                 Label("Startup uses a stable installed copy in your Windows user folder.")
             );
@@ -1469,21 +1607,44 @@ namespace ScreenTime
             };
             panel.Children.Add(exclusions);
             panel.Children.Add(Label("Data file: " + store.Path));
+            panel.Children.Add(
+                Label(
+                    "Keep activity for this many calendar days · 0 keeps all. Reviews and recovery copies are separate."
+                )
+            );
+            var retention = new TextBox { Text = state.RetentionDays.ToString() };
+            panel.Children.Add(retention);
+            ActionButton(
+                panel,
+                Local("Encrypted backups & recovery", "Şifreli yedekler ve kurtarma"),
+                RecoveryPage
+            );
+            ActionButton(
+                panel,
+                Local("Model performance & versions", "Model performansı ve sürümleri"),
+                ModelDashboard
+            );
             var export = new Button
             {
-                Content = "Export all activity logs",
+                Content = Local("Export all activity logs", "Tüm etkinlikleri dışa aktar"),
                 Margin = new Thickness(0, 10, 0, 8),
             };
 
             panel.Children.Add(export);
             var diagnostics = new Button
             {
-                Content = "Tracking diagnostics",
+                Content = Local("Tracking diagnostics", "Kayıt tanılama"),
                 Margin = new Thickness(0, 8, 0, 8),
             };
             diagnostics.Click += (s, e) => ShowTrackingDiagnostics();
             panel.Children.Add(diagnostics);
-            var import = new Button { Content = "Import reviewed categories from CSV" };
+            var import = new Button
+            {
+                Content = Local(
+                    "Import reviewed categories from CSV",
+                    "İncelenen kategorileri CSV’den al"
+                ),
+            };
             import.Click += (s, e) => ImportReviews();
             panel.Children.Add(import);
             AddTrainingControls(panel);
@@ -1494,10 +1655,20 @@ namespace ScreenTime
                 )
             );
 
-            export.Click += (s, e) => ExportReviewedLogs();
+            export.Click += (s, e) =>
+            {
+                if (
+                    Prompt(
+                        "Write all recorded activities, including unreviewed titles and domains, to exports\\all-activities.csv in plain text? This replaces the previous full export.",
+                        "Export all activity",
+                        MessageBoxButton.YesNo
+                    ) == MessageBoxResult.Yes
+                )
+                    ExportReviewedLogs(false);
+            };
             var saveBottom = new Button
             {
-                Content = "Save preferences",
+                Content = Local("Save preferences", "Tercihleri kaydet"),
                 Background = Brush("#4CC2FF"),
                 Foreground = Brush("#10242E"),
                 Margin = new Thickness(0, 17, 0, 8),
@@ -1506,7 +1677,7 @@ namespace ScreenTime
             saveBottom.Click += (s, e) => save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var clear = new Button
             {
-                Content = "Delete recorded history",
+                Content = Local("Delete recorded history", "Kayıt geçmişini sil"),
                 Foreground = Brush("#F1A0A0"),
                 Margin = new Thickness(0, 3, 0, 0),
             };
@@ -1515,6 +1686,12 @@ namespace ScreenTime
             {
                 int seconds,
                     minimumSeconds;
+                int days;
+                if (!Int32.TryParse(retention.Text, out days) || days < 0 || days > 3650)
+                {
+                    Prompt("Choose 0–3650 days.", "Retention", MessageBoxButton.OK);
+                    return;
+                }
                 if (
                     !Int32.TryParse(minimum.Text, out minimumSeconds)
                     || minimumSeconds < 0
@@ -1541,6 +1718,18 @@ namespace ScreenTime
                     );
                     return;
                 }
+                if (
+                    days > 0
+                    && (state.RetentionDays == 0 || days < state.RetentionDays)
+                    && Prompt(
+                        "Remove activity older than "
+                            + days
+                            + " calendar days from active history? Reviews and backup files are retained.",
+                        "Retention",
+                        MessageBoxButton.YesNo
+                    ) != MessageBoxResult.Yes
+                )
+                    return;
                 try
                 {
                     if (!smokeMode)
@@ -1555,7 +1744,15 @@ namespace ScreenTime
                     );
                     return;
                 }
+                bool allowedTitles = state.CaptureTitles,
+                    allowedPrivate = state.IncludePrivateWindows,
+                    allowedMetrics = state.CollectBrowserResources,
+                    allowedExport = state.AutoExportReviewedLogs;
+                var previousExclusions = state.Excluded;
                 state.StartupEnabled = startup.IsChecked == true;
+                state.RetentionDays = days;
+                state.Language = language.SelectedIndex == 1 ? "tr" : "en";
+                state.LightTheme = lightMode.IsChecked == true;
                 state.AutoExportReviewedLogs = autoExport.IsChecked == true;
                 state.StartupVersion = 1;
                 state.IdleSeconds = seconds;
@@ -1565,58 +1762,38 @@ namespace ScreenTime
                 state.CollectBrowserResources = browserResources.IsChecked == true;
                 state.PrivacyVersion = 1;
                 state.Excluded = Logic.ParseExclusions(exclusions.Text);
-                if (!TrySave())
-                {
-                    saveStatus.Text = "Preferences could not be saved. Please retry. " + lastError;
-                    saveStatus.BringIntoView();
-                    return;
-                }
                 previous = null;
                 tracker.Reset();
                 visits.Reset();
                 ResetResources();
+                if (!TrySave())
+                {
+                    // A failed save must never turn on collection or lift a previous exclusion.
+                    state.CaptureTitles &= allowedTitles;
+                    state.IncludePrivateWindows &= allowedPrivate;
+                    state.CollectBrowserResources &= allowedMetrics;
+                    state.AutoExportReviewedLogs &= allowedExport;
+                    state.Excluded = state
+                        .Excluded.Union(previousExclusions, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    saveStatus.Text = "Preferences could not be saved. Please retry. " + lastError;
+                    saveStatus.BringIntoView();
+                    return;
+                }
                 CloseEditor();
                 Notice(
-                    "Preferences saved · inactivity: "
-                        + (seconds == 0 ? "always count" : seconds + "s")
-                        + " · minimum: "
+                    Local(
+                        "Preferences saved · inactivity: ",
+                        "Tercihler kaydedildi · hareketsizlik: "
+                    )
+                        + (seconds == 0 ? Local("always count", "daima say") : seconds + "s")
+                        + Local(" · minimum: ", " · en az: ")
                         + minimumSeconds
                         + "s."
                 );
             };
-            clear.Click += (s, e) =>
-            {
-                if (
-                    Prompt(
-                        "Delete all activity, sessions, resource history and backups? Your preferences and goals will remain.",
-                        "Delete history",
-                        MessageBoxButton.YesNo
-                    ) != MessageBoxResult.Yes
-                )
-                    return;
-                state.Activities.Clear();
-                state.Resources.Clear();
-                state.Sessions.Clear();
-                previous = null;
-                visits.Reset();
-                ResetResources();
-                try
-                {
-                    FinishAutosave();
-                    store.DeleteHistory(state);
-                    Refresh();
-                    Prompt("Recorded history deleted.", "ScreenTime", MessageBoxButton.OK);
-                }
-                catch (Exception ex)
-                {
-                    Prompt(
-                        "Could not fully delete saved history: " + ex.Message,
-                        "ScreenTime",
-                        MessageBoxButton.OK
-                    );
-                }
-            };
-            OpenEditor(panel);
+            clear.Click += (s, e) => DeletionPage();
+            OpenEditor(panel, "settings", Settings);
         }
     }
 }

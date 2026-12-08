@@ -14,6 +14,431 @@ class Tests
 {
     static int count;
 
+    static void WordHintChecks()
+    {
+        var hints = CategoryWordHints.Clean(
+            new Dictionary<string, string>
+            {
+                { "Education", "Algebra, CALCULUS, ders, ödev, algebra" },
+                { "Fun", "gameplay, gaming" },
+                { "Work", "coding, vacancy" },
+                { "Social", "chatting, conversation" },
+                { "Other", "settings, configuration" },
+            }
+        );
+        Check(
+            CategoryWordHints.Matches(hints, "CALCULUS — ödev").SequenceEqual(new[] { "Education" })
+                && !CategoryWordHints.Matches(hints, "calculusx").Any(),
+            "Word hints support Unicode, normalized phrases and complete words"
+        );
+        string[] words = { "coding", "algebra", "gameplay", "chatting", "settings" };
+        var rows = Enumerable
+            .Range(0, 60)
+            .Select(i =>
+                TrainingReview.From(
+                    "fixture-" + i,
+                    "",
+                    words[i % 5] + " sample " + i,
+                    Logic.Categories[i % 5]
+                )
+            )
+            .ToArray();
+        var model = PersonalModel.Fit(rows, hints);
+        var unseen = TrainingReview.From("unseen-fixture", "", "calculus", null);
+        Check(
+            model.Predict(unseen) == "Education",
+            "A learned hint generalizes between related words in unseen titles"
+        );
+        hints["Education"] = "different";
+        Check(
+            model.Predict(unseen) == "Education",
+            "Saved model keeps its own hint snapshot until retraining"
+        );
+        var folder = Path.Combine(
+            Path.GetTempPath(),
+            "ScreenTime-word-hints-" + Guid.NewGuid().ToString("N")
+        );
+        try
+        {
+            var store = new Store(Path.Combine(folder, "activity.json"));
+            var state = Fixture();
+            state.Model = model;
+            state.CategoryWords = hints;
+            var snapshot = state.SaveSnapshot();
+            state.CategoryWords["Education"] = "changed again";
+            store.Save(snapshot);
+            var loaded = store.Load();
+            Check(
+                loaded.CategoryWords["Education"] == "different"
+                    && loaded.Model.Predict(unseen) == "Education",
+                "Hints and model survive restart without changing background save snapshots"
+            );
+            loaded.ClearSelected(false, false, true, false);
+            Check(loaded.CategoryWords == null, "Deleting learning data also deletes word hints");
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+        }
+    }
+
+    static void LearningAndTimelineChecks()
+    {
+        WordHintChecks();
+        Check(
+            BrowserPrivacy.Classify("firefox", new[] { "ScreenTime regular window" })
+                == BrowserMode.Unknown
+                && BrowserPrivacy.Classify("librewolf", new string[0], true) == BrowserMode.Normal
+                && BrowserPrivacy.Classify("firefox", new[] { "Private browsing" }, true)
+                    == BrowserMode.Private,
+            "Firefox requires the native add-on control and private markers win"
+        );
+        var state = Fixture();
+        var time = new DateTime(2026, 12, 8, 0, 0, 5);
+        var recorder = new VisitRecorder();
+        recorder.Add(state, time.AddSeconds(-5), 5, new Snapshot { App = "game" });
+        Check(state.Timeline.Count == 0, "Short visits never enter the timeline");
+        recorder.Add(state, time, 5, new Snapshot { App = "game" });
+        Check(
+            state.Timeline.Count == 2 && state.Timeline.Sum(r => r.Seconds) == 10,
+            "Qualifying visits cross midnight exactly once"
+        );
+        ResourceMonitor.Accumulate(
+            state,
+            new ResourceInterval
+            {
+                App = "game",
+                End = time,
+                Seconds = 5,
+                Gpu = 55,
+                PrivateMemoryMb = 4000,
+            }
+        );
+        var example = TrainingReview.ForActivity(state, state.Activities.Last(), "Fun");
+        Check(
+            example.Context.Contains("Gpu:high")
+                && example.Context.Contains("PrivateRam:high")
+                && example.Context.Contains("time:0")
+                && !example.Context.Any(c => c.StartsWith("Cpu:")),
+            "Learning separates missing resources from observed usage"
+        );
+        Check(
+            Logic.IsBrowser("LibreWolf")
+                && BrowserPrivacy.Classify("chrome", new[] { "Profil", "Gizli" })
+                    == BrowserMode.Private
+                && BrowserPrivacy.Classify("msedge", new[] { "Profil: Person 1" })
+                    == BrowserMode.Normal,
+            "Localized privacy markers override profiles and LibreWolf uses browser controls"
+        );
+        for (int i = 0; i < 15; i++)
+            state.Remember(
+                TrainingReview.From("fixture" + i, "", "new example " + i, Logic.Categories[i % 5]),
+                time
+            );
+        var result = ModelReport.Train(state.Reviews.Values.ToArray(), null, 0);
+        Check(
+            result.Item2.Tested == 5 && result.Item2.Actual.Sum() == 5 && !result.Item2.Compared,
+            "First validation holds out unique real reviews"
+        );
+        var next = ModelReport.Train(state.Reviews.Values.ToArray(), result.Item1, 15);
+        Check(next.Item2.Tested == 0, "Repeated model training cannot reuse a known holdout");
+        for (int i = 15; i < 25; i++)
+            state.Remember(
+                TrainingReview.From("fixture" + i, "", "new example " + i, Logic.Categories[i % 5]),
+                time
+            );
+        next = ModelReport.Train(state.Reviews.Values.ToArray(), result.Item1, 15);
+        Check(
+            next.Item2.Tested == 5
+                && next.Item2.Compared
+                && next.Item2.Hits.Sum() == next.Item2.Correct,
+            "Current and candidate models evaluated on the same fresh examples"
+        );
+        var evaluated = ModelReport.CheckPending(state.Reviews.Values, result.Item1, 15);
+        Check(
+            evaluated.Tested == 10 && evaluated.Hits.Sum() == evaluated.Correct,
+            "Saved model is tested only on new reviews"
+        );
+        var extra = TrainingReview.From("fixture24", "", "new example 24", "Work");
+        state.Remember(extra, time);
+        state.Remember(
+            TrainingReview.From("chrome", "youtube.com", "Linear algebra lecture", "Education"),
+            time
+        );
+        Check(
+            ModelReport.CheckPending(state.Reviews.Values, result.Item1, 15).Tested == 9,
+            "Pending evaluation excludes relabeled keys and starter overlap"
+        );
+        var cross = ModelReport.CrossValidate(state.Reviews.Values);
+        Check(
+            cross.Tested == 25 && cross.Actual.Sum() == 25 && cross.Hits.Sum() == cross.Correct,
+            "Five-fold evaluation counts each personal key once and excludes starter examples"
+        );
+    }
+
+    static void PrivacyRegressionChecks()
+    {
+        var folder = Path.Combine(
+            Path.GetTempPath(),
+            "ScreenTime-tests-" + Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var store = new HistoryStore(folder);
+            var state = Fixture();
+            state.AutoExportReviewedLogs = true;
+            state.Activities.Add(
+                new Activity
+                {
+                    Day = "2026-12-01",
+                    App = "chrome",
+                    Title = "confirmed-example",
+                    ReviewedCategory = "Work",
+                    Category = "Work",
+                    Seconds = 10,
+                }
+            );
+            state.Activities.Add(
+                new Activity
+                {
+                    Day = "2026-12-01",
+                    App = "chrome",
+                    Title = "unreviewed-example",
+                    Category = "Other",
+                    Seconds = 15,
+                }
+            );
+            state.Rules.Add("site:example.invalid", "Work");
+            store.Save(state);
+            string consent = store.Path + ".privacy";
+            var valid = File.ReadAllBytes(consent);
+            Check(
+                Store.IsEncrypted(valid) && store.Load().IncludePrivateWindows,
+                "Verified consent survives restart under DPAPI"
+            );
+            File.Delete(consent);
+            Check(
+                !store.Load().CaptureTitles && !store.Load().IncludePrivateWindows,
+                "Missing consent disables browser capture"
+            );
+            File.WriteAllBytes(consent, new byte[0]);
+            Check(
+                !store.Load().AutoExportReviewedLogs && !store.Load().CollectBrowserResources,
+                "Corrupt consent disables exports and browser metrics"
+            );
+            File.WriteAllBytes(consent, valid);
+            state.IncludePrivateWindows =
+                state.CaptureTitles =
+                state.CollectBrowserResources =
+                state.AutoExportReviewedLogs =
+                    false;
+            state.Excluded.Add("fixture");
+            state.RetentionDays = 14;
+            store.Save(state);
+            File.WriteAllText(store.Path, "damaged fixture");
+            state = new HistoryStore(folder).Load();
+            Check(
+                !state.IncludePrivateWindows
+                    && !state.CaptureTitles
+                    && !state.CollectBrowserResources
+                    && !state.AutoExportReviewedLogs
+                    && state.Excluded.Contains("fixture")
+                    && state.RetentionDays == 14,
+                "Old recovery copies cannot reverse opt-outs, exclusions or retention limits"
+            );
+            store = new HistoryStore(folder);
+            state = store.Load();
+            Check(
+                !state.IncludePrivateWindows && !state.AutoExportReviewedLogs,
+                "Recovered opt-outs survive a second restart"
+            );
+            var reviewed = ReviewExport.Write(folder, state.Activities, true);
+            var full = ReviewExport.Write(folder, state.Activities, false);
+            Check(
+                File.ReadAllText(reviewed).Contains("confirmed-example")
+                    && !File.ReadAllText(reviewed).Contains("unreviewed-example")
+                    && File.ReadAllText(full).Contains("unreviewed-example"),
+                "Reviewed-only and complete exports stay separate"
+            );
+            var unrelated = Path.Combine(folder, "exports", "personal.csv");
+            File.WriteAllText(unrelated, "unrelated");
+            var copy = state.SaveSnapshot();
+            copy.ClearSelected(false, false, true, false);
+            Check(
+                copy.Activities.Count == 2
+                    && copy.Activities[0].ReviewedCategory == null
+                    && copy.Rules.Count == 1
+                    && state.Activities[0].ReviewedCategory == "Work",
+                "Selective learning deletion leaves activity and custom rules intact"
+            );
+            copy.ClearSelected(false, false, false, true);
+            Check(
+                copy.Rules.Count == 0 && copy.Activities.Count == 2,
+                "Rules can be cleared independently"
+            );
+            var unrelatedBackup = Path.Combine(store.SnapshotDirectory, "unrelated.bin");
+            File.WriteAllText(unrelatedBackup, "unrelated");
+            store.DeleteHistory(state);
+            Check(
+                File.Exists(unrelatedBackup),
+                "Backup cleanup leaves unrelated binary files intact"
+            );
+            Check(
+                !File.Exists(full)
+                    && !File.Exists(reviewed)
+                    && File.Exists(unrelated)
+                    && store.Load().Rules.Count == 0
+                    && !store.Snapshots().Any()
+                    && !File.Exists(store.Path + ".bak"),
+                "Full deletion removes only managed exports, rules and recovery copies"
+            );
+            foreach (
+                var label in new[]
+                {
+                    "Profile settings",
+                    "Profile",
+                    "Profiles",
+                    "Profil:",
+                    "Your profile",
+                    "Profile: Guest",
+                }
+            )
+            {
+                Check(
+                    BrowserPrivacy.Classify("chrome", new[] { label }) != BrowserMode.Normal,
+                    "Ambiguous browser toolbar label blocked · " + label
+                );
+            }
+            var csv = Path.Combine(folder, "oversize.csv");
+            const string header = "app,domain,title,reviewed_category\r\n";
+            foreach (
+                var content in new[]
+                {
+                    header + "chrome,example.com," + new string('x', 1026) + ",Work",
+                    header + String.Concat(Enumerable.Repeat("x,,,Work\n", 25001)),
+                    header
+                        + String.Concat(
+                            Enumerable.Range(0, 5001).Select(i => "x" + i + ",,,Work\n")
+                        ),
+                    header + new string('a', 4194304),
+                    header
+                        + String.Concat(
+                            Enumerable
+                                .Range(0, 300)
+                                .Select(i => "x" + i + ",," + new string('x', 1000) + ",Work\n")
+                        ),
+                }
+            )
+            {
+                File.WriteAllText(csv, content);
+                bool refused = false;
+                try
+                {
+                    ReviewImport.Read(csv);
+                }
+                catch (InvalidDataException)
+                {
+                    refused = true;
+                }
+                Check(refused, "Oversized CSV rejected before applying labels");
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    static void DatabaseChecks()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var old = new Store(Path.Combine(folder, "activity.json"));
+            var state = Fixture();
+            var now = new DateTime(2026, 12, 8, 1, 0, 5);
+            for (int i = 0; i < 270; i++)
+                ResourceMonitor.Accumulate(
+                    state,
+                    new ResourceInterval
+                    {
+                        App = "private-fixture-" + i,
+                        SessionId = "run-" + i,
+                        End = now,
+                        Seconds = 5,
+                        Gpu = 50,
+                    }
+                );
+            var visits = new VisitRecorder();
+            visits.Add(state, now, 10, new Snapshot { App = "private-fixture-1" });
+            Check(state.Timeline.Single().Overlap(now.Date) == 5, "Timeline splits hourly overlap");
+            old.Save(state);
+            var store = new HistoryStore(folder);
+            state = store.Load();
+            store.Save(state);
+            Check(
+                store.LastChangedBlocks == 9,
+                "Migrated activities, resources and sessions into encrypted blocks"
+            );
+            state.Activities[0].Seconds += 10;
+            store.Save(state);
+            Check(
+                store.LastChangedBlocks == 2,
+                "Only changed activity and header blocks rewritten"
+            );
+            var other = new HistoryStore(folder);
+            var loaded = other.Load();
+            Check(
+                loaded.Activities.Single().Seconds == 20
+                    && loaded.Sessions.Count == 270
+                    && loaded.Resources.Last().Metric("Gpu").Average == 50,
+                "SQLite restart preserves metrics and foreground time"
+            );
+            Check(
+                !Encoding.UTF8.GetString(File.ReadAllBytes(store.Path)).Contains("private-fixture"),
+                "SQLite blocks hide app names"
+            );
+            other.Save(loaded);
+            bool rejected = false;
+            try
+            {
+                store.Save(state);
+            }
+            catch (IOException)
+            {
+                rejected = true;
+            }
+            Check(rejected, "Stale SQLite writers cannot overwrite newer sessions");
+            File.WriteAllText(store.Path, "corrupt");
+            loaded = other.Load();
+            Check(
+                loaded.Activities.Single().Seconds == 10 && other.Warning != null,
+                "Damaged database recovers encrypted backup"
+            );
+            loaded.RetentionDays = 1;
+            Check(
+                FocusRun.Trim(loaded, now.AddDays(1))
+                    && loaded.Timeline.Count == 0
+                    && loaded.Activities.Count == 0
+                    && loaded.Sessions.Count == 0,
+                "Retention trims prior calendar days and timeline"
+            );
+            other.DeleteHistory(loaded);
+            Check(
+                new HistoryStore(folder).Load().Resources.Count == 0
+                    && old.Load().Resources.Count == 0,
+                "Delete clears migrated history too"
+            );
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+        }
+    }
+
     static State Fixture()
     {
         return new State
@@ -284,9 +709,13 @@ class Tests
                 ),
                 "Redirection is detected when Windows user data is on another drive"
             );
-            CrashSaveCheck();
+            CrashSaveCheck(false);
+            CrashSaveCheck(true);
             LearningChecks();
             SaveSnapshotChecks();
+            DatabaseChecks();
+            PrivacyRegressionChecks();
+            LearningAndTimelineChecks();
             SameDayRestartChecks();
             NewFeatures();
             CalendarChecks();
@@ -821,7 +1250,9 @@ class Tests
                     Seconds = 3600,
                 }
             );
-        var store = new Store(Path.Combine(directory, "activity.json"));
+        Store store = File.Exists(Path.Combine(directory, "use-sqlite"))
+            ? (Store)new HistoryStore(directory)
+            : new Store(Path.Combine(directory, "activity.json"));
         store.Save(state);
         Console.WriteLine("READY");
         Console.Out.Flush();
@@ -833,7 +1264,7 @@ class Tests
         }
     }
 
-    static void CrashSaveCheck()
+    static void CrashSaveCheck(bool sqlite)
     {
         string directory = Path.Combine(
             Path.GetTempPath(),
@@ -841,6 +1272,8 @@ class Tests
         );
         Directory.CreateDirectory(directory);
         Process worker = null;
+        if (sqlite)
+            File.WriteAllText(Path.Combine(directory, "use-sqlite"), "");
         try
         {
             worker = Process.Start(
@@ -857,12 +1290,12 @@ class Tests
                 ready.Wait(10000) && ready.Result == "READY",
                 "Disposable writer committed a baseline before crash testing"
             );
-            string path = Path.Combine(directory, "activity.json");
+            string path = Path.Combine(directory, sqlite ? "activity.sqlite" : "activity.json");
             var deadline = Stopwatch.StartNew();
             bool sawPendingSave = false;
             while (deadline.Elapsed < TimeSpan.FromSeconds(3) && !worker.HasExited)
             {
-                if (File.Exists(path + ".tmp"))
+                if (File.Exists(path + (sqlite ? "-journal" : ".tmp")))
                 {
                     sawPendingSave = true;
                     break;
@@ -872,7 +1305,7 @@ class Tests
             Check(sawPendingSave, "Crash test reached an in-progress temporary save");
             worker.Kill();
             worker.WaitForExit();
-            var restored = new Store(path).Load();
+            var restored = sqlite ? new HistoryStore(directory).Load() : new Store(path).Load();
             Check(
                 restored.Activities.Count == 256 && restored.Activities.All(a => a.Seconds >= 3600),
                 "Abrupt writer termination preserves every previously committed history row"
@@ -882,7 +1315,11 @@ class Tests
                 "Abrupt writer termination preserves both timing preferences"
             );
             Check(
-                Store.IsEncrypted(File.ReadAllBytes(path)),
+                sqlite
+                    ? !Encoding
+                        .UTF8.GetString(File.ReadAllBytes(path))
+                        .Contains(new string('x', 100))
+                    : Store.IsEncrypted(File.ReadAllBytes(path)),
                 "Recovered crash-test history remains encrypted"
             );
         }

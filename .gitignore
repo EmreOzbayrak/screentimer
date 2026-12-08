@@ -25,8 +25,11 @@ __pycache__/
 *credentials*.json
 *secrets*.json
 activity.json*
+activity.sqlite*
 history/
 exports/
+*.csv
+*.csv.tmp
 *.dmp
 *.zip
 *.userprefs
