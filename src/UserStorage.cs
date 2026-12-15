@@ -121,6 +121,10 @@ namespace ScreenTime
 
         private static IOException RedirectedStorage()
         {
+            if (PackageInfo.IsPackaged)
+                return new IOException(
+                    "Windows redirected ScreenTime's storage into a private package folder. Reinstall the latest ScreenTime from the Microsoft Store. Existing files have not been changed."
+                );
             return new IOException(
                 "Windows redirected ScreenTime's storage into another app's private folder. To keep one history and one set of settings, close this copy and open ScreenTime from the Windows Start menu or File Explorer. Existing files have not been changed."
             );

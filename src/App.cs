@@ -193,7 +193,8 @@ namespace ScreenTime
                 Logic.CompareCategory(state, row);
             state.TrackEvent("App started", 0);
             string startupWarning = null;
-            if (!smokeMode)
+            // Store builds start through their manifest's startup task instead.
+            if (!smokeMode && !PackageInfo.IsPackaged)
                 try
                 {
                     if (args.Contains("--enable-startup"))
@@ -1577,7 +1578,24 @@ namespace ScreenTime
                 ),
                 state.StartupEnabled
             );
-            panel.Children.Add(startup);
+            if (PackageInfo.IsPackaged)
+            {
+                panel.Children.Add(
+                    Label(
+                        Local(
+                            "Windows controls whether the Microsoft Store version starts in the tray when you sign in. Turn ScreenTime on or off in Settings → Apps → Startup.",
+                            "Microsoft Store sürümünün oturum açılınca sistem tepsisinde başlayıp başlamayacağını Windows yönetir. ScreenTime'ı Ayarlar → Uygulamalar → Başlangıç bölümünden açıp kapatın."
+                        )
+                    )
+                );
+                ActionButton(
+                    panel,
+                    Local("Open Windows startup settings", "Windows başlangıç ayarlarını aç"),
+                    StartupManager.OpenPackagedSettings
+                );
+            }
+            else
+                panel.Children.Add(startup);
             var autoExport = Check(
                 Local(
                     "Automatically export reviewed logs",
@@ -1732,7 +1750,7 @@ namespace ScreenTime
                     return;
                 try
                 {
-                    if (!smokeMode)
+                    if (!smokeMode && !PackageInfo.IsPackaged)
                         StartupManager.Set(startup.IsChecked == true, true);
                 }
                 catch (Exception ex)

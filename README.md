@@ -30,6 +30,10 @@ Requires Windows 10/11 with .NET Framework 4.8. Private RAM measurements require
 
 The ZIP installer registers ScreenTime in Windows Installed apps. Uninstalling keeps your history. Signed packages support opt-in update checks at sign-in with `-EnableUpdates`. Unsigned builds require manual updates.
 
+### Microsoft Store (coming soon)
+
+A Microsoft Store package is being prepared, so ScreenTime can be installed and updated with `winget install --source msstore "ScreenTime"`. Maintainers can find the packaging and submission steps in [docs/microsoft-store.md](docs/microsoft-store.md).
+
 ## Insights and recovery
 
 The Windows ZIP includes an experimental Firefox and LibreWolf helper in `browser/firefox`. To test it, open `about:debugging#/runtime/this-firefox`, load `manifest.json` as a temporary add-on, and pin the toolbar button. This developer installation lasts until browser restart. The helper marks regular windows without requesting page access. ScreenTime skips the window if its native toolbar indicator cannot be verified.

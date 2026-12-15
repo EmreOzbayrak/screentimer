@@ -36,3 +36,7 @@ DPAPI protects files at rest; software already running as your Windows account c
 ## Controls
 
 Pause, exclude an app by process name, disable browser options, or quit via the tray icon. Foreground recording stops on idle; resource sampling continues through ordinary inactivity and stops on pause, lock, suspend or quit. Exclusions apply to both app histories. Changes to settings discard pending samples.
+
+## Microsoft Store version
+
+The Microsoft Store build records the same data in the same `%LOCALAPPDATA%\ScreenTime` folder, so it shares history with the standalone download. It contains no updater and makes no network requests; the Microsoft Store installs its updates. Starting at sign-in is off until you turn ScreenTime on in **Settings → Apps → Startup**. Uninstalling the Store app removes the program but keeps your encrypted history; delete it in the app first, or remove the `ScreenTime` folder yourself, if you want it gone.
