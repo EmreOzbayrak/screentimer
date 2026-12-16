@@ -26,18 +26,19 @@ namespace ScreenTime
             state.Timeline.Clear();
             var plan = new[]
             {
-                new { App = "code", Title = "Timetrail", Domain = "", Category = "Work", Minutes = 140 },
-                new { App = "winword", Title = "Project report", Domain = "", Category = "Work", Minutes = 45 },
-                new { App = "msedge", Title = "Learn C# - Microsoft Learn", Domain = "learn.microsoft.com", Category = "Education", Minutes = 55 },
-                new { App = "chrome", Title = "Design course", Domain = "learn.example.com", Category = "Education", Minutes = 35 },
-                new { App = "chrome", Title = "Music videos", Domain = "video.example.com", Category = "Fun", Minutes = 70 },
-                new { App = "Spotify", Title = "", Domain = "", Category = "Fun", Minutes = 25 },
-                new { App = "Discord", Title = "", Domain = "", Category = "Social", Minutes = 30 },
-                new { App = "explorer", Title = "", Domain = "", Category = "Other", Minutes = 15 },
+                new[] { "code", "Timetrail", "", "Work", "140" },
+                new[] { "winword", "Project report", "", "Work", "45" },
+                new[] { "msedge", "Learn C#", "learn.microsoft.com", "Education", "55" },
+                new[] { "chrome", "Design course", "learn.example.com", "Education", "35" },
+                new[] { "chrome", "Music videos", "video.example.com", "Fun", "70" },
+                new[] { "Spotify", "", "", "Fun", "25" },
+                new[] { "Discord", "", "", "Social", "30" },
+                new[] { "explorer", "", "", "Other", "15" },
             };
             for (var day = today.AddDays(-75); day <= today; day = day.AddDays(1))
             {
-                bool weekend = day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday;
+                var weekday = day.DayOfWeek;
+                bool weekend = weekday == DayOfWeek.Saturday || weekday == DayOfWeek.Sunday;
                 if (day < CalendarPeriod.Start(today, 1) && random.NextDouble() < 0.08)
                     continue;
                 string key = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -45,18 +46,18 @@ namespace ScreenTime
                 {
                     double factor = 0.55 + random.NextDouble() * 0.8;
                     if (weekend)
-                        factor *= item.Category == "Work" ? 0.25 : 1.4;
+                        factor *= item[3] == "Work" ? 0.25 : 1.4;
                     if (day == today)
                         factor *= 0.8;
                     state.Activities.Add(
                         new Activity
                         {
                             Day = key,
-                            App = item.App,
-                            Title = item.Title,
-                            Domain = item.Domain,
-                            Category = item.Category,
-                            Seconds = Math.Round(item.Minutes * factor) * 60,
+                            App = item[0],
+                            Title = item[1],
+                            Domain = item[2],
+                            Category = item[3],
+                            Seconds = Math.Round(int.Parse(item[4]) * factor) * 60,
                         }
                     );
                 }
@@ -67,7 +68,8 @@ namespace ScreenTime
                 double shift = random.NextDouble() * 2 - 1;
                 FocusRun.Record(state, "code", day.AddHours(10.5 + shift), 4800);
                 FocusRun.Record(state, "msedge", day.AddHours(11.4 + shift), 1500);
-                FocusRun.Record(state, "code", day.AddHours(15.5 - shift), 3600 + random.Next(1800));
+                double afternoon = 3600 + random.Next(1800);
+                FocusRun.Record(state, "code", day.AddHours(15.5 - shift), afternoon);
                 FocusRun.Record(state, "chrome", day.AddHours(20.5 + shift), 2400);
                 FocusRun.Record(state, "Discord", day.AddHours(22), 1300);
             }
