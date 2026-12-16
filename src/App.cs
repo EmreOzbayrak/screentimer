@@ -367,7 +367,31 @@ namespace ScreenTime
             Refresh();
             if (!args.Contains("--background"))
                 Show();
-            if (args.Contains("--smoke-test"))
+            int shotsIndex = Array.IndexOf(args, "--screenshots");
+            if (smokeMode && shotsIndex >= 0 && shotsIndex + 1 < args.Length)
+            {
+                string shotsFolder = Path.GetFullPath(args[shotsIndex + 1]);
+                var shots = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                shots.Tick += (s, e) =>
+                {
+                    shots.Stop();
+                    try
+                    {
+                        RenderScreenshots(shotsFolder);
+                    }
+                    catch (Exception ex)
+                    {
+                        Environment.ExitCode = 1;
+                        File.WriteAllText(
+                            Path.Combine(Path.GetTempPath(), "ScreenTime-smoke-error.txt"),
+                            ex.ToString()
+                        );
+                    }
+                    Quit();
+                };
+                shots.Start();
+            }
+            else if (args.Contains("--smoke-test"))
             {
                 var smoke = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
                 smoke.Tick += (s, e) =>
@@ -1610,9 +1634,10 @@ namespace ScreenTime
                     "Automatic export writes confirmed rows to exports\\reviewed-activities.csv in plain text. Older exports may contain unreviewed activity. Remove them under Delete recorded history."
                 )
             );
-            panel.Children.Add(
-                Label("Startup uses a stable installed copy in your Windows user folder.")
-            );
+            if (!PackageInfo.IsPackaged)
+                panel.Children.Add(
+                    Label("Startup uses a stable installed copy in your Windows user folder.")
+                );
             panel.Children.Add(
                 Label(
                     "Excluded app process names, separated by commas (for example: chrome, msedge)"

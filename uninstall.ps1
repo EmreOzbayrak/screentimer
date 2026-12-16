@@ -15,7 +15,8 @@ if(Test-Path -LiteralPath $exe){
 }
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 foreach($name in @('ScreenTime','ScreenTimeUpdate')){
-    $command=Get-ItemPropertyValue -Path $run -Name $name -ErrorAction SilentlyContinue
+    # Get-ItemPropertyValue ignores SilentlyContinue for a missing value on Windows PowerShell 5.1.
+    $command=(Get-ItemProperty -Path $run -Name $name -ErrorAction SilentlyContinue).$name
     if($command -and $command.Contains($folder+'\')){Remove-ItemProperty -Path $run -Name $name}
 }
 foreach($link in @('Timetrail.lnk','ScreenTime.lnk')){
