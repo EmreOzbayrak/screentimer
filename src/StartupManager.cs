@@ -78,8 +78,20 @@ namespace ScreenTime
                 return hash.ComputeHash(current).SequenceEqual(hash.ComputeHash(existing));
         }
 
+        public static void OpenPackagedSettings()
+        {
+            // The Store package declares a startup task. Windows owns its switch.
+            var settings = new ProcessStartInfo("ms-settings:startupapps");
+            settings.UseShellExecute = true;
+            Process.Start(settings);
+        }
+
         public static void Set(bool enabled, bool explicitChange)
         {
+            if (PackageInfo.IsPackaged)
+                throw new InvalidOperationException(
+                    "The Microsoft Store version starts through Windows startup settings."
+                );
             UserStorage.Verify();
             if (enabled)
             {

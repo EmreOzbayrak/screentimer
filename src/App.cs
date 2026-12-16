@@ -133,7 +133,7 @@ namespace ScreenTime
                         ex.ToString()
                     );
                 else
-                    MessageBox.Show("ScreenTime could not start:\n" + ex.Message, "ScreenTime");
+                    MessageBox.Show("Timetrail could not start:\n" + ex.Message, "Timetrail");
             }
             finally
             {
@@ -193,7 +193,8 @@ namespace ScreenTime
                 Logic.CompareCategory(state, row);
             state.TrackEvent("App started", 0);
             string startupWarning = null;
-            if (!smokeMode)
+            // Store builds start through their manifest's startup task instead.
+            if (!smokeMode && !PackageInfo.IsPackaged)
                 try
                 {
                     if (args.Contains("--enable-startup"))
@@ -211,7 +212,7 @@ namespace ScreenTime
                         StartupManager.Set(true, false);
                     if (state.StartupEnabled && StartupManager.DisabledByWindows())
                         startupWarning =
-                            "Windows has disabled startup. Enable ScreenTime in Task Manager → Startup apps, or save the enabled setting here.";
+                            "Windows has disabled startup. Enable Timetrail in Task Manager → Startup apps, or save the enabled setting here.";
                 }
                 catch (Exception ex)
                 {
@@ -323,7 +324,7 @@ namespace ScreenTime
                 }
             };
             var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("Open ScreenTime", null, (s, e) => Show());
+            menu.Items.Add("Open Timetrail", null, (s, e) => Show());
             menu.Items.Add("Pause / resume tracking", null, (s, e) => TogglePause());
             menu.Items.Add("Settings", null, (s, e) =>
             {
@@ -331,10 +332,10 @@ namespace ScreenTime
                 Settings();
             });
             menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("Quit ScreenTime", null, (s, e) => Quit());
+            menu.Items.Add("Quit Timetrail", null, (s, e) => Quit());
             tray = new Forms.NotifyIcon
             {
-                Text = "ScreenTime • Tracking",
+                Text = "Timetrail • Tracking",
                 Icon = CreateIcon(),
                 ContextMenuStrip = menu,
                 Visible = true,
@@ -1055,7 +1056,7 @@ namespace ScreenTime
             Find<Button>("PauseButton").Content = paused
                 ? Local("Resume", "Sürdür")
                 : Local("Pause", "Duraklat");
-            tray.Text = "ScreenTime • " + status;
+            tray.Text = "Timetrail • " + status;
         }
 
         private void Tick()
@@ -1459,7 +1460,7 @@ namespace ScreenTime
             );
             panel.Children.Add(
                 Label(
-                    "ScreenTime "
+                    "Timetrail "
                         + Assembly.GetExecutingAssembly().GetName().Version.ToString(3)
                         + " · Changes apply when you save."
                 )
@@ -1577,7 +1578,24 @@ namespace ScreenTime
                 ),
                 state.StartupEnabled
             );
-            panel.Children.Add(startup);
+            if (PackageInfo.IsPackaged)
+            {
+                panel.Children.Add(
+                    Label(
+                        Local(
+                            "Windows controls whether the Microsoft Store version starts in the tray when you sign in. Turn Timetrail on or off in Settings → Apps → Startup.",
+                            "Microsoft Store sürümünün oturum açılınca sistem tepsisinde başlayıp başlamayacağını Windows yönetir. Timetrail'i Ayarlar → Uygulamalar → Başlangıç bölümünden açıp kapatın."
+                        )
+                    )
+                );
+                ActionButton(
+                    panel,
+                    Local("Open Windows startup settings", "Windows başlangıç ayarlarını aç"),
+                    StartupManager.OpenPackagedSettings
+                );
+            }
+            else
+                panel.Children.Add(startup);
             var autoExport = Check(
                 Local(
                     "Automatically export reviewed logs",
@@ -1732,7 +1750,7 @@ namespace ScreenTime
                     return;
                 try
                 {
-                    if (!smokeMode)
+                    if (!smokeMode && !PackageInfo.IsPackaged)
                         StartupManager.Set(startup.IsChecked == true, true);
                 }
                 catch (Exception ex)

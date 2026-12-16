@@ -30,7 +30,7 @@ try {
             $running=Get-Process -Name ScreenTime -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.SessionId -eq (Get-Process -Id $PID).SessionId } | Select-Object -First 1
             if($running){
                 Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden -Wait
-                if(-not $running.WaitForExit(45000)){throw 'ScreenTime is still running.'}
+                if(-not $running.WaitForExit(45000)){throw 'Timetrail is still running.'}
             }
         } finally { $current.Dispose() }
     } finally { $candidate.Dispose() }

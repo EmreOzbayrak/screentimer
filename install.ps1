@@ -26,14 +26,14 @@ $probe = Start-Process -FilePath $sourceExe -ArgumentList '--check-storage' -Win
 if (-not $probe.WaitForExit(10000) -or $probe.ExitCode -ne 0) { throw 'Windows redirected the installation folder. Run this installer from a normal Windows PowerShell window opened from the Start menu, not from a packaged launcher. Existing history and installation were not changed.' }
 # Ask the single-instance app to save and exit, without terminating other processes.
 $stopper = Start-Process -FilePath $sourceExe -ArgumentList '--quit' -WindowStyle Hidden -PassThru
-if (-not $stopper.WaitForExit(10000)) { throw 'Could not request ScreenTime to exit.' }
+if (-not $stopper.WaitForExit(10000)) { throw 'Could not request Timetrail to exit.' }
 $deadline = [DateTime]::UtcNow.AddSeconds(15)
 do {
     $running = @(Get-Process -Name ScreenTime -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq (Get-Process -Id $PID).SessionId })
     if ($running.Count -eq 0) { break }
     Start-Sleep -Milliseconds 300
 } while ([DateTime]::UtcNow -lt $deadline)
-if ($running.Count -gt 0) { throw 'ScreenTime is still running. Quit from its tray menu, then install again.' }
+if ($running.Count -gt 0) { throw 'Timetrail is still running. Quit from its tray menu, then install again.' }
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 foreach ($name in @('ScreenTime.exe', 'ScreenTime.exe.config')) {
     $from = Join-Path $source $name
@@ -43,10 +43,12 @@ foreach ($name in @('ScreenTime.exe', 'ScreenTime.exe.config')) {
 }
 $programs = [Environment]::GetFolderPath('Programs')
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $programs 'ScreenTime.lnk'))
+$oldShortcut = Join-Path $programs 'ScreenTime.lnk'
+if (Test-Path -LiteralPath $oldShortcut) { Remove-Item -LiteralPath $oldShortcut }
+$shortcut = $shell.CreateShortcut((Join-Path $programs 'Timetrail.lnk'))
 $shortcut.TargetPath = $installedExe
 $shortcut.WorkingDirectory = $destination
-$shortcut.Description = 'ScreenTime tray activity and session history'
+$shortcut.Description = 'Timetrail tray activity and session history'
 $shortcut.Save()
 foreach($file in @($updater,$uninstaller)){Copy-Item -LiteralPath $file -Destination $destination -Force}
 if($EnableUpdates){
@@ -63,7 +65,7 @@ $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScreenTime'
 New-Item -Path $key -Force | Out-Null
 $shellPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $properties=@{
-    DisplayName='ScreenTime'
+    DisplayName='Timetrail'
     DisplayVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo($installedExe).FileVersion
     DisplayIcon=$installedExe
     InstallLocation=$destination

@@ -1,4 +1,4 @@
-# Contributing to ScreenTime
+# Contributing to Timetrail
 
 Use four spaces and keep C# formatted with the repository's pinned CSharpier tool. The .NET 10 SDK is needed for formatting. The application builds and runs on the .NET Framework 4.8 toolchain.
 

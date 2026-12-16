@@ -674,6 +674,7 @@ class Tests
                 Live();
                 return 0;
             }
+            Check(!PackageInfo.IsPackaged, "Test runs are detected as unpackaged");
             Check(
                 !UserStorage.IsRedirected(
                     @"C:\Fixture\AppData\Local\ScreenTime",

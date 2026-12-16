@@ -163,7 +163,7 @@ namespace ScreenTime
                     { "PreviousPeriod", Local("Previous period", "Önceki dönem") },
                     { "NextPeriod", Local("Next period", "Sonraki dönem") },
                     { "SettingsButton", Local("Settings", "Ayarlar") },
-                    { "CloseButton", Local("Hide ScreenTime", "Gizle") },
+                    { "CloseButton", Local("Hide Timetrail", "Gizle") },
                     { "CancelCategory", Local("Cancel", "İptal") },
                     { "RangeBox", Local("Time range", "Dönem") },
                     { "HistoryDate", Local("Selected date", "Tarih") },
@@ -176,7 +176,7 @@ namespace ScreenTime
 
         private void Welcome()
         {
-            var panel = Page(Local("Welcome to ScreenTime", "ScreenTime’a hoş geldiniz"));
+            var panel = Page(Local("Welcome to Timetrail", "Timetrail’e hoş geldiniz"));
             panel.Children.Add(
                 Label(
                     Local(

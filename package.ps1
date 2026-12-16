@@ -12,6 +12,7 @@ $root = $PSScriptRoot
 $sourceFiles = @('.gitignore', '.gitattributes', '.editorconfig', '.config/dotnet-tools.json', 'CONTRIBUTING.md', 'README.md', 'LICENSE', 'PRIVACY.md', 'SECURITY.md', 'PUBLISHING.md', 'build.ps1', 'install.ps1', 'package.ps1', 'dist/.gitkeep')
 $sourceFiles += @('ml/inspect_data.py', 'ml/evaluate_native.py', 'ml/ModelEvaluation.cs')
 $sourceFiles += @('update.ps1','uninstall.ps1')
+$sourceFiles += @('package-msix.ps1', 'packaging/msix/AppxManifest.xml', 'packaging/msix/store-identity.json', 'docs/microsoft-store.md')
 $sourceFiles += @('browser/firefox/manifest.json','browser/firefox/status.js')
 foreach ($folder in @('src', 'tests', 'scripts', '.github', '.githooks')) {
     $sourceFiles += Get-ChildItem -LiteralPath (Join-Path $root $folder) -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\','/') }

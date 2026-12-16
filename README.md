@@ -1,4 +1,6 @@
-# ScreenTime for Windows
+# Timetrail for Windows
+
+Timetrail was previously called ScreenTime. Existing history and settings carry over unchanged; the program file and data folder keep the `ScreenTime` name.
 
 A native Windows tray app for screen time, calendar history and app resource sessions. Click its clock beside sound and Bluetooth to open a compact dark panel with a circular activity chart. No browser dashboard or account is required.
 
@@ -22,17 +24,21 @@ For an optional Start menu shortcut, extract the Windows release ZIP and run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -EnableStartup
 ```
 
-This installs to `%LOCALAPPDATA%\ScreenTime\app`, adds a Start menu shortcut and starts in the tray. Omit `-EnableStartup` to keep your existing startup preference (off on a fresh install). You can also run `ScreenTime.exe` directly, then enable startup in Settings; enabling it creates a stable installed copy so moving the download or development folder does not break startup. Windows may place the icon in its **^ hidden icons** menu. Startup is at Windows sign-in, and Windows may delay it. If Task Manager disables the startup entry, re-enable it there or save the enabled option in ScreenTime settings.
+This installs to `%LOCALAPPDATA%\ScreenTime\app`, adds a Start menu shortcut and starts in the tray. Omit `-EnableStartup` to keep your existing startup preference (off on a fresh install). You can also run `ScreenTime.exe` directly, then enable startup in Settings; enabling it creates a stable installed copy so moving the download or development folder does not break startup. Windows may place the icon in its **^ hidden icons** menu. Startup is at Windows sign-in, and Windows may delay it. If Task Manager disables the startup entry, re-enable it there or save the enabled option in Timetrail settings.
 
 Click outside the panel, press Escape or × to hide it while tracking continues. Right-click the icon to pause or quit. The panel resembles Quick Settings but is its own tray popup, not part of Windows' Bluetooth controls. Settings and details open inside the same panel.
 
 Requires Windows 10/11 with .NET Framework 4.8. Private RAM measurements require a Windows build supporting `PROCESS_MEMORY_COUNTERS_EX2` (Windows 10/11 22H2 with the September 2023 cumulative update or newer). Unsupported measurements say **Unavailable**. No administrator access, NuGet packages or sensor driver is needed. Initial releases are unsigned; see [SECURITY.md](SECURITY.md).
 
-The ZIP installer registers ScreenTime in Windows Installed apps. Uninstalling keeps your history. Signed packages support opt-in update checks at sign-in with `-EnableUpdates`. Unsigned builds require manual updates.
+The ZIP installer registers Timetrail in Windows Installed apps. Uninstalling keeps your history. Signed packages support opt-in update checks at sign-in with `-EnableUpdates`. Unsigned builds require manual updates.
+
+### Microsoft Store (coming soon)
+
+A Microsoft Store package is being prepared, so Timetrail can be installed and updated with `winget install --source msstore "Timetrail"`. Maintainers can find the packaging and submission steps in [docs/microsoft-store.md](docs/microsoft-store.md).
 
 ## Insights and recovery
 
-The Windows ZIP includes an experimental Firefox and LibreWolf helper in `browser/firefox`. To test it, open `about:debugging#/runtime/this-firefox`, load `manifest.json` as a temporary add-on, and pin the toolbar button. This developer installation lasts until browser restart. The helper marks regular windows without requesting page access. ScreenTime skips the window if its native toolbar indicator cannot be verified.
+The Windows ZIP includes an experimental Firefox and LibreWolf helper in `browser/firefox`. To test it, open `about:debugging#/runtime/this-firefox`, load `manifest.json` as a temporary add-on, and pin the toolbar button. This developer installation lasts until browser restart. The helper marks regular windows without requesting page access. Timetrail skips the window if its native toolbar indicator cannot be verified.
 
 **Insights** shows the selected calendar week, active hours, Work and Education peaks, recorded app switches and uninterrupted app runs of at least 20 minutes. Hourly details begin with this version. Select a weekday to inspect its hours. Calendar comparisons include partial periods.
 
@@ -56,9 +62,9 @@ The dashboard also shows seven daily activity bars ending on the selected date. 
 
 If time appears missing, open **Settings → Tracking diagnostics** for recent tracking state changes and delayed observations. Diagnostics begin with version 0.3.2. They help distinguish recording interruptions from storage failures.
 
-Open an app's details, select **Review category** under a website or activity, and choose a day if several are shown. Changing a category saves immediately and updates that day's totals. Use **Confirm** when the suggested category already fits. An exact reviewed activity takes priority over your website or app defaults. For other activity, ScreenTime uses its local model. Low-confidence results are marked for review. Built-in rules apply while a model is unavailable or has no known input features.
+Open an app's details, select **Review category** under a website or activity, and choose a day if several are shown. Changing a category saves immediately and updates that day's totals. Use **Confirm** when the suggested category already fits. An exact reviewed activity takes priority over your website or app defaults. For other activity, Timetrail uses its local model. Low-confidence results are marked for review. Built-in rules apply while a model is unavailable or has no known input features.
 
-ScreenTime assigns categories automatically using your saved model, with your exact reviews and explicit category rules taking priority. Use **Settings → Train category model** to train locally in the background from a small fictional starter set and all your explicit reviews, including today's changes. Settings shows how many reviewed activities are awaiting training. A fresh installation uses built-in category rules until you train its first model. To start with existing labels, use **Settings → Import reviewed categories from CSV**, then train. Existing personal reviews take priority on import. The Windows executable handles prediction and training offline.
+Timetrail assigns categories automatically using your saved model, with your exact reviews and explicit category rules taking priority. Use **Settings → Train category model** to train locally in the background from a small fictional starter set and all your explicit reviews, including today's changes. Settings shows how many reviewed activities are awaiting training. A fresh installation uses built-in category rules until you train its first model. To start with existing labels, use **Settings → Import reviewed categories from CSV**, then train. Existing personal reviews take priority on import. The Windows executable handles prediction and training offline.
 
 Automatic CSV export includes reviewed activity rows only. Manual full export requires confirmation. Both files are plaintext. Older reviewed exports may contain unreviewed titles. Use **Delete recorded history → Managed CSV files** to remove previous copies.
 
@@ -80,7 +86,7 @@ Both timing settings appear at the top of Settings. Click **Save preferences** t
 
 When startup is enabled, opening a newer standalone download updates the installed startup copy too. Quit the running app from its tray menu before opening the new EXE. Opening an older download does not replace a newer installed build.
 
-Some packaged launchers redirect Windows user folders into private storage. ScreenTime and its installer detect redirected files and directly returned package-private folders, and stop before changing history or startup. The normal location is `%LOCALAPPDATA%\ScreenTime\activity.sqlite`, outside Codex and outside the executable's `app` subfolder. Open ScreenTime from the Windows Start menu or File Explorer, or run the installer in a normal PowerShell window, to use the same history and preferences as Windows startup.
+Some packaged launchers redirect Windows user folders into private storage. Timetrail and its installer detect redirected files and directly returned package-private folders, and stop before changing history or startup. The normal location is `%LOCALAPPDATA%\ScreenTime\activity.sqlite`, outside Codex and outside the executable's `app` subfolder. Open Timetrail from the Windows Start menu or File Explorer, or run the installer in a normal PowerShell window, to use the same history and preferences as Windows startup.
 
 The ring and legend show active time with matching colors for Work, Education, Fun, Social and Other. Switch between Categories, Apps and Pages. Click an app to see ranked websites, resource averages and its sessions. Category overrides apply to future and existing matching activity.
 
@@ -88,9 +94,9 @@ In Settings, **Minimum time before logging** sets how many continuous observed s
 
 ## Sessions and resources
 
-Open **Background apps & sessions**, then choose an app. Each expandable session represents an observed continuous run of the app, including its background time. A three-hour Overwatch run can appear as one session; switching to another app does not end that running session. Closing/restarting the process, restarting ScreenTime, pause, lock, sleep, or a long sampling gap starts a new observation session. Apps with the same process name are grouped, including subprocesses. These are observed app-running sessions, not inferred game matches. Sessions crossing midnight retain one identity with daily portions, so calendar totals are not duplicated.
+Open **Background apps & sessions**, then choose an app. Each expandable session represents an observed continuous run of the app, including its background time. A three-hour Overwatch run can appear as one session; switching to another app does not end that running session. Closing/restarting the process, restarting Timetrail, pause, lock, sleep, or a long sampling gap starts a new observation session. Apps with the same process name are grouped, including subprocesses. These are observed app-running sessions, not inferred game matches. Sessions crossing midnight retain one identity with daily portions, so calendar totals are not duplicated.
 
-Measurements are sampled approximately every five seconds on a background worker and use the same configurable minimum time before logging. Even with a zero minimum, a complete sampling interval is required. Session details include average and sampled peak app CPU, private RAM and GPU, plus whole-PC CPU, physical RAM in use and GPU during that session. Firmware-reported RAM speed is recorded as configuration information. **Fan RPM is unavailable**: the standard Windows fan class reports a requested target, not a measured tachometer value. ScreenTime does not install privileged hardware drivers.
+Measurements are sampled approximately every five seconds on a background worker and use the same configurable minimum time before logging. Even with a zero minimum, a complete sampling interval is required. Session details include average and sampled peak app CPU, private RAM and GPU, plus whole-PC CPU, physical RAM in use and GPU during that session. Firmware-reported RAM speed is recorded as configuration information. **Fan RPM is unavailable**: the standard Windows fan class reports a requested target, not a measured tachometer value. Timetrail does not install privileged hardware drivers.
 
 App details refresh automatically and separate **Live now** (the latest CPU/GPU sampling interval and current private RAM) from the selected calendar period's averages and peaks. Live readings always describe the current app, even while viewing an earlier date. Paused, missing or stale samples are not shown as current usage. Expanded sessions and unsaved category choices survive automatic refreshes.
 
