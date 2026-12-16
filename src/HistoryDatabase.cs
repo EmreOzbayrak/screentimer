@@ -418,7 +418,7 @@ namespace ScreenTime
             }
             if (File.Exists(Path) || File.Exists(Path + ".bak") || Snapshots().Any())
                 throw new InvalidDataException(
-                    "Cannot verify ScreenTime history. All copies were preserved."
+                    "Cannot verify Timetrail history. All copies were preserved."
                 );
             var old = legacy.Load();
             Warning = legacy.Warning;

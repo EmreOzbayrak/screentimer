@@ -49,7 +49,7 @@
     </Application>
 
     <!-- Hidden entry used only by the sign-in startup task, so Windows starts
-         ScreenTime quietly in the tray instead of opening its panel. -->
+         Timetrail quietly in the tray instead of opening its panel. -->
     <Application
       Id="ScreenTimeStartup"
       Executable="ScreenTime.exe"
@@ -57,7 +57,7 @@
       uap10:Parameters="--background">
       <uap:VisualElements
         DisplayName="{{DisplayName}}"
-        Description="Starts ScreenTime in the tray when you sign in."
+        Description="Starts Timetrail in the tray when you sign in."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png"

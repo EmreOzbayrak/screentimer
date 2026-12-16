@@ -29,7 +29,6 @@ foreach ($field in @('IdentityName', 'Publisher', 'PublisherDisplayName', 'Displ
 }
 if ($identity.IdentityName -notmatch '^[A-Za-z0-9.-]{3,50}$') { throw 'IdentityName must be 3-50 letters, digits, dots or dashes.' }
 if ($identity.Publisher -notmatch '^CN=') { throw 'Publisher must start with CN=, exactly as Partner Center shows it.' }
-if ($identity.IdentityName -eq 'ScreenTime.LocalTest') { Write-Warning 'Using the local test identity. Paste your Partner Center values into store-identity.json before a Store upload.' }
 
 function Find-SdkTool([string]$Name) {
     $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
@@ -119,7 +118,7 @@ if ($LayoutOnly) {
     return
 }
 $makeappx = Find-SdkTool 'makeappx.exe'
-$package = Join-Path $output "ScreenTime-$Version-x64.msix"
+$package = Join-Path $output "Timetrail-$Version-x64.msix"
 & $makeappx pack /o /h SHA256 /d $layout /p $package
 if ($LASTEXITCODE -ne 0) { throw 'makeappx pack failed.' }
 Write-Output "Unsigned Store package: $package"
