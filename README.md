@@ -4,6 +4,13 @@ Timetrail was previously called ScreenTime. Existing history and settings carry 
 
 A native Windows tray app for screen time, calendar history and app resource sessions. Click its clock beside sound and Bluetooth to open a compact dark panel with a circular activity chart. No browser dashboard or account is required.
 
+- **Private by design.** Everything stays on your PC, encrypted to your Windows account. The app makes no network connections.
+- **Daily, weekly and monthly totals** by category (Work, Education, Fun, Social, Other), app and website.
+- **Calendar history** for every recorded day, month and year.
+- **Insights** into your active hours, focus runs and app switches.
+- **App sessions** with CPU, RAM and GPU usage, including time spent running in the background.
+- **Personal category learning** that trains on your own reviews, entirely offline.
+
 ## Screenshots
 
 | Activity dashboard | Calendar history | App resource usage |
@@ -13,6 +20,18 @@ A native Windows tray app for screen time, calendar history and app resource ses
 The screenshots use sample activity.
 
 ## Install and run
+
+### Microsoft Store (coming soon)
+
+Timetrail is being submitted to the Microsoft Store. Once it's live, install it with:
+
+```powershell
+winget install --source msstore "Timetrail"
+```
+
+The Store version updates automatically and needs no unknown-publisher warning. It uses the same history as the download below. To start it at sign-in, turn Timetrail on in **Settings → Apps → Startup**, or use **Open Windows startup settings** in its Settings page. Maintainers can find the packaging and submission steps in [docs/microsoft-store.md](docs/microsoft-store.md).
+
+### Download
 
 Download [ScreenTime.exe](https://github.com/EmreOzbayrak/screentimer/releases/latest/download/ScreenTime.exe) from the [latest release](https://github.com/EmreOzbayrak/screentimer/releases/latest), then double-click it. No extraction or commands are needed. Look for its clock icon beside the Windows clock or under **^ hidden icons**. Enable **Start with Windows** in Settings if you want it to launch when you sign in.
 
@@ -31,10 +50,6 @@ Click outside the panel, press Escape or × to hide it while tracking continues.
 Requires Windows 10/11 with .NET Framework 4.8. Private RAM measurements require a Windows build supporting `PROCESS_MEMORY_COUNTERS_EX2` (Windows 10/11 22H2 with the September 2023 cumulative update or newer). Unsupported measurements say **Unavailable**. No administrator access, NuGet packages or sensor driver is needed. Initial releases are unsigned; see [SECURITY.md](SECURITY.md).
 
 The ZIP installer registers Timetrail in Windows Installed apps. Uninstalling keeps your history. Signed packages support opt-in update checks at sign-in with `-EnableUpdates`. Unsigned builds require manual updates.
-
-### Microsoft Store (coming soon)
-
-A Microsoft Store package is being prepared, so Timetrail can be installed and updated with `winget install --source msstore "Timetrail"`. Maintainers can find the packaging and submission steps in [docs/microsoft-store.md](docs/microsoft-store.md).
 
 ## Insights and recovery
 
