@@ -83,7 +83,7 @@ In your product in Partner Center:
 - **Properties:** Category *Productivity* (or *Utilities & tools*). Privacy policy URL: `https://github.com/EmreOzbayrak/screentimer/blob/main/PRIVACY.md`. Website: the GitHub repository. In system requirements, note Windows 10 version 2004 or newer.
 - **Age ratings:** Complete the IARC questionnaire. Timetrail has no user-to-user chat, purchases or online content, so it should rate for everyone.
 - **Packages:** Upload the `.msix`.
-- **Store listings (English):** A description, at least one screenshot (`docs/screenshots/` has three), and short feature bullets. State clearly that it records foreground app names and active time locally, and that page titles are opt-in.
+- **Store listings (English):** A description, at least one screenshot. Run `scripts/New-StoreScreenshots.ps1` after building to create five 1920x1080 Store images from fictional sample data in `artifacts/store-screenshots/`, and short feature bullets. State clearly that it records foreground app names and active time locally, and that page titles are opt-in.
 - **Submission options → restricted capabilities:** Partner Center asks why the package uses them. Suggested answers:
   - `runFullTrust`: "Timetrail is a WPF desktop (.NET Framework 4.8) tray app packaged with MSIX. It needs full trust to read the foreground window and per-process CPU/RAM/GPU counters for its local screen-time history."
   - `unvirtualizedResources`: "Timetrail keeps its encrypted history in %LOCALAPPDATA%\ScreenTime so people moving from the standalone download keep their existing history, and so history survives reinstalls as described in the privacy policy. It only writes to its own Timetrail folder."
