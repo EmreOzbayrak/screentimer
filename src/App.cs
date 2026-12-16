@@ -1610,9 +1610,10 @@ namespace ScreenTime
                     "Automatic export writes confirmed rows to exports\\reviewed-activities.csv in plain text. Older exports may contain unreviewed activity. Remove them under Delete recorded history."
                 )
             );
-            panel.Children.Add(
-                Label("Startup uses a stable installed copy in your Windows user folder.")
-            );
+            if (!PackageInfo.IsPackaged)
+                panel.Children.Add(
+                    Label("Startup uses a stable installed copy in your Windows user folder.")
+                );
             panel.Children.Add(
                 Label(
                     "Excluded app process names, separated by commas (for example: chrome, msedge)"
