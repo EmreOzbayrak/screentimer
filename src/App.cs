@@ -365,7 +365,9 @@ namespace ScreenTime
             if (migrateVisits && lastError == null)
                 Save();
             Refresh();
-            if (!args.Contains("--background"))
+            if (PackageInfo.LaunchedByStartupTask)
+                state.TrackEvent("Started by Windows sign-in", 0);
+            else if (!args.Contains("--background"))
                 Show();
             int shotsIndex = Array.IndexOf(args, "--screenshots");
             if (smokeMode && shotsIndex >= 0 && shotsIndex + 1 < args.Length)
