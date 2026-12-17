@@ -95,10 +95,10 @@ Once the app is live, Partner Center shows a 12-character **Store ID** such as `
 
 ```powershell
 winget install --source msstore "Timetrail"
-winget install --id 9ABCDEFGHIJK --source msstore
+winget install --id 9P5R6B4PG3V1 --source msstore
 ```
 
-Add the real ID to the README once you have it. A new listing can take a day or so to appear in winget search.
+The Store ID is 9P5R6B4PG3V1. A new listing can take a day or so to appear in winget search.
 
 ## Store policy check
 
