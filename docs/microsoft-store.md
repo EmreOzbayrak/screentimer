@@ -21,7 +21,7 @@ The app was called ScreenTime and is now Timetrail in everything people see. Int
 
 Store-specific app behavior:
 
-- **Startup.** The Store build never writes the `Run` registry key or copies itself into `%LOCALAPPDATA%\ScreenTime\app`. The package declares a startup task that is **off by default**. Settings shows an **Open Windows startup settings** button, and the user turns Timetrail on under **Settings → Apps → Startup**. A hidden second app entry passes `--background`, so a sign-in launch should start quietly in the tray. Check this on a real PC (step 3).
+- **Startup.** The Store build never writes the `Run` registry key or copies itself into `%LOCALAPPDATA%\ScreenTime\app`. The package declares a startup task that is **off by default**. Settings shows an **Open Windows startup settings** button, and the user turns Timetrail on under **Settings → Apps → Startup**. A sign-in launch has no arguments, so the app checks its activation kind and stays in the tray (Tracking diagnostics then lists "Started by Windows sign-in"). A hidden second app entry would make the Store reject the package as a headless app. Check this on a real PC (step 3).
 - **History location.** The manifest turns off AppData write virtualization, so the Store build uses the same `%LOCALAPPDATA%\ScreenTime` history as the ZIP build. History stays after uninstall, as it does today.
 - **Updates.** The Store updates the app. `update.ps1` and `install.ps1` are not in the package.
 

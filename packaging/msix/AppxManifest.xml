@@ -7,11 +7,10 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap10 desktop desktop6 rescap">
+  IgnorableNamespaces="uap desktop desktop6 rescap">
 
   <Identity
     Name="{{IdentityName}}"
@@ -46,24 +45,10 @@
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
-    </Application>
-
-    <!-- Hidden entry used only by the sign-in startup task, so Windows starts
-         Timetrail quietly in the tray instead of opening its panel. -->
-    <Application
-      Id="ScreenTimeStartup"
-      Executable="ScreenTime.exe"
-      EntryPoint="Windows.FullTrustApplication"
-      uap10:Parameters="--background">
-      <uap:VisualElements
-        DisplayName="{{DisplayName}}"
-        Description="Starts Timetrail in the tray when you sign in."
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
       <Extensions>
-        <!-- Off until the user turns it on in Settings > Apps > Startup. -->
+        <!-- Off until the user turns it on in Settings > Apps > Startup. A
+             startup launch has no arguments; the app reads its activation
+             kind and stays in the tray instead of opening the panel. -->
         <desktop:Extension
           Category="windows.startupTask"
           Executable="ScreenTime.exe"

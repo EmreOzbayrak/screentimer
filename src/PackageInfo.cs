@@ -19,6 +19,41 @@ namespace ScreenTime
             get { return packaged.Value; }
         }
 
+        // True when Windows started the Store build through its sign-in startup
+        // task. That launch has no command-line arguments, so the activation
+        // kind is what tells it apart from opening the app from Start.
+        public static bool LaunchedByStartupTask
+        {
+            get { return startupLaunch.Value; }
+        }
+
+        private static readonly Lazy<bool> startupLaunch = new Lazy<bool>(DetectStartupTask);
+
+        private static bool DetectStartupTask()
+        {
+            if (!IsPackaged)
+                return false;
+            try
+            {
+                const string winrt = ", Windows, ContentType=WindowsRuntime";
+                var instance = Type.GetType("Windows.ApplicationModel.AppInstance" + winrt);
+                var activation = Type.GetType(
+                    "Windows.ApplicationModel.Activation.IActivatedEventArgs" + winrt
+                );
+                if (instance == null || activation == null)
+                    return false;
+                object args = instance.GetMethod("GetActivatedEventArgs").Invoke(null, null);
+                if (args == null)
+                    return false;
+                object kind = activation.GetProperty("Kind").GetValue(args, null);
+                return kind != null && kind.ToString() == "StartupTask";
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static bool Detect()
         {
             try
