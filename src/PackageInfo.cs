@@ -12,6 +12,11 @@ namespace ScreenTime
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetCurrentPackageFullName(ref int length, StringBuilder name);
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetCurrentPackageFamilyName(ref int length, StringBuilder name);
+
+        private static readonly Lazy<string> familyName = new Lazy<string>(ReadFamilyName);
+
         // True when Windows launched this process from an MSIX package, such
         // as the Microsoft Store build. Startup is then owned by the package.
         public static bool IsPackaged
@@ -52,6 +57,25 @@ namespace ScreenTime
             {
                 return false;
             }
+        }
+
+        // The package family name names the folder Windows keeps for the
+        // package under %LOCALAPPDATA%\Packages. Null when unpackaged.
+        public static string FamilyName
+        {
+            get { return familyName.Value; }
+        }
+
+        private static string ReadFamilyName()
+        {
+            if (!IsPackaged)
+                return null;
+            int length = 0;
+            GetCurrentPackageFamilyName(ref length, null);
+            if (length <= 0)
+                return null;
+            var name = new StringBuilder(length);
+            return GetCurrentPackageFamilyName(ref length, name) == 0 ? name.ToString() : null;
         }
 
         private static bool Detect()

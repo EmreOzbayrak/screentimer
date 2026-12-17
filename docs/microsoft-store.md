@@ -22,7 +22,7 @@ The app was called ScreenTime and is now Timetrail in everything people see. Int
 Store-specific app behavior:
 
 - **Startup.** The Store build never writes the `Run` registry key or copies itself into `%LOCALAPPDATA%\ScreenTime\app`. The package declares a startup task that is **off by default**. Settings shows an **Open Windows startup settings** button, and the user turns Timetrail on under **Settings → Apps → Startup**. A sign-in launch has no arguments, so the app checks its activation kind and stays in the tray (Tracking diagnostics then lists "Started by Windows sign-in"). A hidden second app entry would make the Store reject the package as a headless app. Check this on a real PC (step 3).
-- **History location.** The manifest turns off AppData write virtualization, so the Store build uses the same `%LOCALAPPDATA%\ScreenTime` history as the ZIP build. History stays after uninstall, as it does today.
+- **History location.** The Store build keeps its history in its own package folder, `%LOCALAPPDATA%\Packages\<package family name>\LocalState\ScreenTime`. On its first start it copies any existing `%LOCALAPPDATA%\ScreenTime` history from the standalone download into that folder and leaves the original untouched. After that the two versions keep separate history. Windows deletes the Store copy when the app is uninstalled. Microsoft denied the `unvirtualizedResources` capability that a shared folder would need.
 - **Updates.** The Store updates the app. `update.ps1` and `install.ps1` are not in the package.
 
 ## Step 1: Create a free developer account (your hands)
@@ -84,9 +84,8 @@ In your product in Partner Center:
 - **Age ratings:** Complete the IARC questionnaire. Timetrail has no user-to-user chat, purchases or online content, so it should rate for everyone.
 - **Packages:** Upload the `.msix`.
 - **Store listings (English):** A description, at least one screenshot. Run `scripts/New-StoreScreenshots.ps1` after building to create five 1920x1080 Store images from fictional sample data in `artifacts/store-screenshots/`, and short feature bullets. State clearly that it records foreground app names and active time locally, and that page titles are opt-in.
-- **Submission options → restricted capabilities:** Partner Center asks why the package uses them. Suggested answers:
+- **Submission options → restricted capabilities:** Partner Center asks why the package uses `runFullTrust`. Suggested answer:
   - `runFullTrust`: "Timetrail is a WPF desktop (.NET Framework 4.8) tray app packaged with MSIX. It needs full trust to read the foreground window and per-process CPU/RAM/GPU counters for its local screen-time history."
-  - `unvirtualizedResources`: "Timetrail keeps its encrypted history in %LOCALAPPDATA%\ScreenTime so people moving from the standalone download keep their existing history, and so history survives reinstalls as described in the privacy policy. It only writes to its own Timetrail folder."
 
 Submit. Certification usually takes from a few hours to three business days. If it fails, the report says why.
 
@@ -114,7 +113,7 @@ Checked against [Microsoft Store Policies 7.20](https://learn.microsoft.com/wind
 | 10.2.8 Changing Windows settings without consent | OK. Startup is off until the user turns it on in Windows Settings. |
 | 10.2.7 Clean uninstall | OK, with disclosure. Windows removes the app. The history folder stays on purpose, which PRIVACY.md says. |
 | 10.1.1 Accurate description | Make the listing say it tracks foreground apps locally. Don't undersell it. |
-| 10.6 Capabilities | `runFullTrust` is standard. `unvirtualizedResources` needs the justification above. If Microsoft rejects it, the fallback is a package-private history folder, which needs a small code change in `UserStorage.cs`. |
+| 10.6 Capabilities | `runFullTrust` is the only restricted capability and is standard for desktop apps. `unvirtualizedResources` was denied in the first submission, so history lives in the package folder. |
 
 The experimental Firefox helper is not in the Store package.
 
