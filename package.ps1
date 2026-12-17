@@ -1,7 +1,7 @@
 param(
     [string]$BuildDirectory = 'dist',
     [string]$OutputDirectory = 'artifacts',
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.4.2',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.4.3',
     [string]$CertificateThumbprint,
     [string]$TimestampServer = 'http://timestamp.digicert.com'
 )
