@@ -10,12 +10,38 @@ namespace ScreenTime
     {
         public static string DirectoryPath
         {
+            get { return PackageInfo.IsPackaged ? PackagedDirectoryPath : LegacyDirectoryPath; }
+        }
+
+        // The standalone download keeps history here.
+        public static string LegacyDirectoryPath
+        {
+            get { return Path.Combine(LocalAppData, "ScreenTime"); }
+        }
+
+        // The Store build keeps history in its own package folder, which the
+        // Store allows without extra capabilities. Windows removes it on uninstall.
+        public static string PackagedDirectoryPath
+        {
             get
             {
+                if (String.IsNullOrEmpty(PackageInfo.FamilyName))
+                    throw new IOException("Could not find the Microsoft Store app folder.");
                 return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    LocalAppData,
+                    "Packages",
+                    PackageInfo.FamilyName,
+                    "LocalState",
                     "ScreenTime"
                 );
+            }
+        }
+
+        private static string LocalAppData
+        {
+            get
+            {
+                return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             }
         }
 
@@ -48,6 +74,17 @@ namespace ScreenTime
             if (packageEnd < 0)
                 return false;
             string suffix = path.Substring(packageEnd);
+            // The Store build's own LocalState folder is its real home, not a redirect.
+            if (
+                PackageInfo.IsPackaged
+                && String.Equals(
+                    path.Substring(packages + 10, packageEnd - packages - 10),
+                    PackageInfo.FamilyName,
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && suffix.StartsWith(@"\LocalState\", StringComparison.OrdinalIgnoreCase)
+            )
+                return false;
             return suffix.StartsWith(@"\LocalCache\", StringComparison.OrdinalIgnoreCase)
                 || suffix.StartsWith(@"\LocalState\", StringComparison.OrdinalIgnoreCase)
                 || suffix.StartsWith(@"\AC\", StringComparison.OrdinalIgnoreCase);
@@ -69,6 +106,18 @@ namespace ScreenTime
             string directory = DirectoryPath;
             if (IsRedirected(directory, directory))
                 throw RedirectedStorage();
+            if (PackageInfo.IsPackaged)
+                try
+                {
+                    ImportHistory(LegacyDirectoryPath, directory);
+                }
+                catch (Exception ex)
+                {
+                    throw new IOException(
+                        "Could not copy your existing history into the Store version of Timetrail. Quit the downloaded Timetrail from its tray menu and open Timetrail again. Your original files have not been changed. "
+                            + ex.Message
+                    );
+                }
             Directory.CreateDirectory(directory);
             // Directory handles can resolve normally while files are overlaid.
             foreach (
@@ -107,6 +156,49 @@ namespace ScreenTime
                 )
             )
                 VerifyHandle(probe, file.SafeFileHandle);
+        }
+
+        // A new Store install starts from a copy of the standalone build's
+        // history. The copy is staged and moved into place in one step, and
+        // the original folder is never changed.
+        public static bool ImportHistory(string legacy, string directory)
+        {
+            if (Directory.Exists(directory) || !Directory.Exists(legacy))
+                return false;
+            string staging = directory + ".import-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                CopyFolder(legacy, staging, true);
+                Directory.Move(staging, directory);
+            }
+            finally
+            {
+                if (Directory.Exists(staging))
+                    Directory.Delete(staging, true);
+            }
+            return true;
+        }
+
+        private static void CopyFolder(string from, string to, bool top)
+        {
+            Directory.CreateDirectory(to);
+            foreach (string file in Directory.GetFiles(from))
+            {
+                string name = Path.GetFileName(file);
+                if (top && name.StartsWith(".storage-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                File.Copy(file, Path.Combine(to, name), false);
+            }
+            foreach (string folder in Directory.GetDirectories(from))
+            {
+                string name = Path.GetFileName(folder);
+                // Skip the standalone program copy and linked folders.
+                if (top && String.Equals(name, "app", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                CopyFolder(folder, Path.Combine(to, name), false);
+            }
         }
 
         private static void VerifyHandle(string requested, SafeFileHandle handle)

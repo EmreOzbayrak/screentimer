@@ -29,7 +29,7 @@ Timetrail is being submitted to the Microsoft Store. Once it's live, install it 
 winget install --source msstore "Timetrail"
 ```
 
-The Store version updates automatically and needs no unknown-publisher warning. It uses the same history as the download below. To start it at sign-in, turn Timetrail on in **Settings → Apps → Startup**, or use **Open Windows startup settings** in its Settings page. Maintainers can find the packaging and submission steps in [docs/microsoft-store.md](docs/microsoft-store.md).
+The Store version updates automatically and needs no unknown-publisher warning. On first start it copies your existing history from the download below, then keeps its own. To start it at sign-in, turn Timetrail on in **Settings → Apps → Startup**, or use **Open Windows startup settings** in its Settings page. Maintainers can find the packaging and submission steps in [docs/microsoft-store.md](docs/microsoft-store.md).
 
 ### Download
 

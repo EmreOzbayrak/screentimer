@@ -651,6 +651,52 @@ class Tests
         }
     }
 
+    static void ImportHistoryChecks()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "st-import-" + Guid.NewGuid().ToString("N"));
+        string legacy = Path.Combine(root, "ScreenTime");
+        string target = Path.Combine(root, "Packages", "LocalState", "ScreenTime");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(legacy, "app"));
+            Directory.CreateDirectory(Path.Combine(legacy, "backups"));
+            File.WriteAllText(Path.Combine(legacy, "activity.sqlite"), "history");
+            File.WriteAllText(Path.Combine(legacy, "backups", "copy.sqlite"), "backup");
+            File.WriteAllText(Path.Combine(legacy, "app", "ScreenTime.exe"), "program");
+            File.WriteAllText(Path.Combine(legacy, ".storage-old.probe"), "probe");
+            Check(
+                UserStorage.ImportHistory(legacy, target),
+                "Store build imports existing standalone history"
+            );
+            Check(
+                File.ReadAllText(Path.Combine(target, "activity.sqlite")) == "history"
+                    && File.Exists(Path.Combine(target, "backups", "copy.sqlite")),
+                "History import copies the database and its subfolders"
+            );
+            Check(
+                !Directory.Exists(Path.Combine(target, "app"))
+                    && !File.Exists(Path.Combine(target, ".storage-old.probe")),
+                "History import skips the standalone program copy and probe files"
+            );
+            Check(
+                File.Exists(Path.Combine(legacy, "activity.sqlite"))
+                    && Directory.GetDirectories(Path.GetDirectoryName(target)).Length == 1,
+                "History import leaves the original and no staging folder behind"
+            );
+            File.WriteAllText(Path.Combine(legacy, "activity.sqlite"), "newer");
+            Check(
+                !UserStorage.ImportHistory(legacy, target)
+                    && File.ReadAllText(Path.Combine(target, "activity.sqlite")) == "history",
+                "History import runs only once"
+            );
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, true);
+        }
+    }
+
     static void Check(bool condition, string name)
     {
         if (!condition)
@@ -710,6 +756,7 @@ class Tests
                 ),
                 "Redirection is detected when Windows user data is on another drive"
             );
+            ImportHistoryChecks();
             CrashSaveCheck(false);
             CrashSaveCheck(true);
             LearningChecks();
