@@ -90,6 +90,18 @@ namespace ScreenTime
 
         public static BrowserMode Inspect(string app, List<AutomationElement> controls)
         {
+            AutomationElement proof;
+            return Inspect(app, controls, out proof);
+        }
+
+        // The proof is the toolbar button that alone identifies a normal window, when there is one.
+        internal static BrowserMode Inspect(
+            string app,
+            List<AutomationElement> controls,
+            out AutomationElement proof
+        )
+        {
+            proof = null;
             if ((app == "chrome" || app == "msedge") && !controls.Any(IsAddressBar))
                 return BrowserMode.Unknown;
             var labels = new List<string>();
@@ -117,18 +129,33 @@ namespace ScreenTime
                 }
                 if (!inToolbar)
                     continue;
-                if (
-                    control.Current.AutomationId == "screentime_emreozbayrak_dev-browser-action"
-                    && (
-                        control.Current.Name == "ScreenTime regular window"
-                        || control.Current.HelpText == "ScreenTime regular window"
-                    )
-                )
+                if (IsRegularWindowIndicator(control))
                     regularWindowIndicator = true;
+                if (proof == null && Judge(app, control) == BrowserMode.Normal)
+                    proof = control;
                 labels.Add(control.Current.Name);
                 labels.Add(control.Current.HelpText);
             }
             return Classify(app, labels, regularWindowIndicator);
+        }
+
+        private static bool IsRegularWindowIndicator(AutomationElement control)
+        {
+            return control.Current.AutomationId == "screentime_emreozbayrak_dev-browser-action"
+                && (
+                    control.Current.Name == "ScreenTime regular window"
+                    || control.Current.HelpText == "ScreenTime regular window"
+                );
+        }
+
+        // Reads one toolbar button again. Throws when the browser has removed it.
+        internal static BrowserMode Judge(string app, AutomationElement control)
+        {
+            return Classify(
+                app,
+                new[] { control.Current.Name, control.Current.HelpText },
+                IsRegularWindowIndicator(control)
+            );
         }
 
         public static bool IsAddressBar(AutomationElement c)

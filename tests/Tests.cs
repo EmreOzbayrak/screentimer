@@ -439,6 +439,26 @@ class Tests
         }
     }
 
+    static void BrowserScanChecks()
+    {
+        var minute = TimeSpan.FromMinutes(1);
+        var delay = TimeSpan.Zero;
+        var delays = new List<double>();
+        for (int i = 0; i < 7; i++)
+        {
+            delay = BrowserWindow.ScanDelay(false, delay);
+            delays.Add(delay.TotalSeconds);
+        }
+        Check(
+            delays.SequenceEqual(new double[] { 2, 4, 8, 16, 32, 60, 60 }),
+            "Unverified browser windows are retried quickly, then at most once a minute"
+        );
+        Check(
+            BrowserWindow.ScanDelay(true, TimeSpan.Zero) == minute,
+            "A verified browser window is searched again every minute"
+        );
+    }
+
     static void ChangedRowChecks()
     {
         string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -856,6 +876,7 @@ class Tests
             SaveSnapshotChecks();
             DatabaseChecks();
             ChangedRowChecks();
+            BrowserScanChecks();
             PrivacyRegressionChecks();
             LearningAndTimelineChecks();
             SameDayRestartChecks();
