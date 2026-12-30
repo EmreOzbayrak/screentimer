@@ -30,7 +30,7 @@ public static class HistoryBenchmark
         for(int i=0;i<cycles;i++)
         {
             state.Sessions[sessions-1].RunningSeconds+=5;
-            store.Save(state.SaveSnapshot());
+            store.Save(store.Snapshot(state));
         }
         watch.Stop();
         long delta=GC.GetTotalMemory(true)-memory;

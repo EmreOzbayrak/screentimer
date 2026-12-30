@@ -43,18 +43,8 @@ namespace ScreenTime
         public ResourceUsage SaveSnapshot()
         {
             var copy = (ResourceUsage)MemberwiseClone();
-            copy.Metrics =
-                Metrics == null
-                    ? null
-                    : Metrics.ToDictionary(
-                        p => p.Key,
-                        p => new MetricSummary
-                        {
-                            Total = p.Value.Total,
-                            Seconds = p.Value.Seconds,
-                            Peak = p.Value.Peak,
-                        }
-                    );
+            if (values != null)
+                copy.values = (double[])values.Clone();
             return copy;
         }
 
@@ -84,26 +74,158 @@ namespace ScreenTime
         public DateTime FirstSeen,
             LastSeen;
 
+        // Thousands of rows stay loaded, so measurements are packed as total, seconds and peak
+        // triples beside a list of names shared by every row with the same measurements.
+        private static readonly List<string[]> Shapes = new List<string[]> { new string[0] };
+        private string[] names = Shapes[0];
+        private double[] values = new double[0];
+
+        // The saved format is unchanged. This builds a detached dictionary on every read.
         [DataMember]
-        public Dictionary<string, MetricSummary> Metrics = new Dictionary<string, MetricSummary>();
+        private Dictionary<string, MetricSummary> Metrics
+        {
+            get
+            {
+                if (names == null)
+                    return null;
+                var result = new Dictionary<string, MetricSummary>();
+                for (int i = 0; i < names.Length; i++)
+                    result[names[i]] = Read(i);
+                return result;
+            }
+            set
+            {
+                names = null;
+                values = null;
+                if (value == null)
+                    return;
+                names = Shape(value.Keys.ToArray());
+                values = new double[names.Length * 3];
+                for (int i = 0; i < names.Length; i++)
+                    Write(i, value[names[i]] ?? new MetricSummary());
+            }
+        }
+
+        private static string[] Shape(string[] wanted)
+        {
+            lock (Shapes)
+            {
+                var shape = Shapes.FirstOrDefault(s => s.SequenceEqual(wanted));
+                if (shape == null)
+                    Shapes.Add(shape = wanted);
+                return shape;
+            }
+        }
+
+        private MetricSummary Read(int index)
+        {
+            return new MetricSummary
+            {
+                Total = values[index * 3],
+                Seconds = values[index * 3 + 1],
+                Peak = values[index * 3 + 2],
+            };
+        }
+
+        private void Write(int index, MetricSummary metric)
+        {
+            values[index * 3] = metric.Total;
+            values[index * 3 + 1] = metric.Seconds;
+            values[index * 3 + 2] = metric.Peak;
+        }
+
+        private int Slot(string name)
+        {
+            int index = names == null ? -1 : Array.IndexOf(names, name);
+            if (index >= 0)
+                return index;
+            index = names == null ? 0 : names.Length;
+            names = Shape((names ?? new string[0]).Concat(new[] { name }).ToArray());
+            Array.Resize(ref values, names.Length * 3);
+            return index;
+        }
 
         public MetricSummary Metric(string name)
         {
-            MetricSummary value;
-            return Metrics != null && Metrics.TryGetValue(name, out value)
-                ? value
-                : new MetricSummary();
+            int index = names == null ? -1 : Array.IndexOf(names, name);
+            return index < 0 ? new MetricSummary() : Read(index);
         }
 
         public void Measure(string name, double? value, double seconds)
         {
             if (!value.HasValue)
                 return;
-            if (Metrics == null)
-                Metrics = new Dictionary<string, MetricSummary>();
-            if (!Metrics.ContainsKey(name))
-                Metrics[name] = new MetricSummary();
-            Metrics[name].Add(value.Value, seconds);
+            int index = Slot(name);
+            var metric = Read(index);
+            metric.Add(value.Value, seconds);
+            Write(index, metric);
+        }
+
+        public void MergeMetrics(ResourceUsage other)
+        {
+            for (int i = 0; other.names != null && i < other.names.Length; i++)
+            {
+                int index = Slot(other.names[i]);
+                MetricSummary metric = Read(index),
+                    added = other.Read(i);
+                metric.Total += added.Total;
+                metric.Seconds += added.Seconds;
+                metric.Peak = Math.Max(metric.Peak, added.Peak);
+                Write(index, metric);
+            }
+        }
+
+        // Covers every saved field, so a block with the same mark does not need to be saved again.
+        public static ulong Mark(List<ResourceUsage> rows, int start, int count)
+        {
+            ulong mark = (ulong)count;
+            for (int i = start; i < start + count; i++)
+                mark = rows[i].Mark(mark);
+            return mark;
+        }
+
+        private ulong Mark(ulong mark)
+        {
+            mark = Mix(Mix(Mix(mark, Day), App), SessionId);
+            mark = Mix(Mix(mark, RunningSeconds), BackgroundSeconds);
+            mark = Mix(Mix(Mix(mark, ForegroundSeconds), CpuSeconds), CpuCapacitySeconds);
+            mark = Mix(Mix(mark, BackgroundCpuSeconds), BackgroundCpuCapacitySeconds);
+            mark = Mix(Mix(Mix(mark, MemoryMbSeconds), PeakMemoryMb), BackgroundMemoryMbSeconds);
+            mark = Mix(Mix(mark, (ulong)FirstSeen.Ticks), (ulong)FirstSeen.Kind);
+            mark = Mix(Mix(mark, (ulong)LastSeen.Ticks), (ulong)LastSeen.Kind);
+            if (names == null)
+                return Mix(mark, UInt64.MaxValue);
+            mark = Mix(mark, (ulong)names.Length);
+            foreach (string name in names)
+                mark = Mix(mark, name);
+            foreach (double value in values)
+                mark = Mix(mark, value);
+            return mark;
+        }
+
+        private static ulong Mix(ulong mark, string text)
+        {
+            if (text == null)
+                return Mix(mark, UInt64.MaxValue);
+            mark = Mix(mark, (ulong)text.Length);
+            foreach (char letter in text)
+                mark = Mix(mark, letter);
+            return mark;
+        }
+
+        private static ulong Mix(ulong mark, double value)
+        {
+            return Mix(mark, unchecked((ulong)BitConverter.DoubleToInt64Bits(value)));
+        }
+
+        private static ulong Mix(ulong mark, ulong value)
+        {
+            unchecked
+            {
+                mark = (mark ^ value) * 0x9E3779B97F4A7C15UL;
+                mark = (mark ^ (mark >> 32)) * 0xD6E8FEB86659FD93UL;
+                return mark ^ (mark >> 29);
+            }
         }
     }
 

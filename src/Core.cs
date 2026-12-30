@@ -275,10 +275,20 @@ namespace ScreenTime
 
         public State SaveSnapshot()
         {
-            var copy = (State)MemberwiseClone();
-            copy.Activities = Activities.Select(a => a.SaveSnapshot()).ToList();
+            var copy = SnapshotWithoutUsage();
             copy.Resources = Resources.Select(r => r.SaveSnapshot()).ToList();
             copy.Sessions = Sessions.Select(r => r.SaveSnapshot()).ToList();
+            return copy;
+        }
+
+        // Digests of blocks this snapshot shares with the live state because they are already
+        // saved. Tracking may still change those rows, so saving must not read them.
+        internal Dictionary<int, byte[]> SavedBlocks;
+
+        internal State SnapshotWithoutUsage()
+        {
+            var copy = (State)MemberwiseClone();
+            copy.Activities = Activities.Select(a => a.SaveSnapshot()).ToList();
             copy.Rules = new Dictionary<string, string>(Rules);
             copy.Reviews = new Dictionary<string, TrainingReview>(Reviews);
             copy.CategoryWords =
@@ -303,6 +313,14 @@ namespace ScreenTime
         {
             IdleSeconds = 60;
             MinimumLogSeconds = 10;
+        }
+
+        private static string Share(Dictionary<string, string> shared, string text)
+        {
+            string existing;
+            if (shared.TryGetValue(text, out existing))
+                return existing;
+            return shared[text] = text;
         }
 
         public void Normalize()
@@ -361,6 +379,18 @@ namespace ScreenTime
                 || String.IsNullOrEmpty(r.Day)
                 || String.IsNullOrEmpty(r.SessionId)
             );
+            // Loading creates separate copies of the same few names and dates for every row.
+            var shared = new Dictionary<string, string>();
+            foreach (var row in Resources.Concat(Sessions))
+            {
+                row.Day = Share(shared, row.Day);
+                row.App = Share(shared, row.App);
+            }
+            foreach (var row in Activities)
+            {
+                row.Day = Share(shared, row.Day);
+                row.App = Share(shared, row.App);
+            }
             Goals.RemoveAll(g =>
                 g == null
                 || String.IsNullOrWhiteSpace(g.Name)
@@ -572,6 +602,11 @@ namespace ScreenTime
                 data.Normalize();
                 return data;
             }
+        }
+
+        public virtual State Snapshot(State state)
+        {
+            return state.SaveSnapshot();
         }
 
         public virtual void Save(State state)

@@ -439,6 +439,99 @@ class Tests
         }
     }
 
+    static void ChangedRowChecks()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var state = Fixture();
+            var now = new DateTime(2026, 12, 8, 12, 0, 0);
+            for (int i = 0; i < 270; i++)
+                ResourceMonitor.Accumulate(
+                    state,
+                    new ResourceInterval
+                    {
+                        App = "fixture-" + (i % 10),
+                        SessionId = "run-" + i,
+                        End = now,
+                        Seconds = 5,
+                        Gpu = 50,
+                    }
+                );
+            state.Sessions[0].Measure("Retired metric", 7, 5);
+            var store = new HistoryStore(folder);
+            store.Save(state);
+            state.Sessions[140].Measure("Gpu", 90, 5);
+            var snapshot = store.Snapshot(state);
+            Check(
+                Object.ReferenceEquals(snapshot.Sessions[0], state.Sessions[0])
+                    && !Object.ReferenceEquals(snapshot.Sessions[140], state.Sessions[140]),
+                "Autosave copies only blocks that changed since the last save"
+            );
+            state.Sessions[0].RunningSeconds += 60;
+            state.Sessions[140].RunningSeconds += 60;
+            store.Save(snapshot);
+            var loaded = new HistoryStore(folder).Load();
+            Check(
+                store.LastChangedBlocks == 2
+                    && loaded.Sessions[0].RunningSeconds == 5
+                    && loaded.Sessions[140].RunningSeconds == 5
+                    && loaded.Sessions[140].Metric("Gpu").Peak == 90
+                    && loaded.Sessions[0].Metric("Retired metric").Peak == 7,
+                "Tracking during an autosave cannot leak into the saved snapshot"
+            );
+            // Added activities move every later block to a new position.
+            for (int i = 0; i < 200; i++)
+                state.Activities.Add(
+                    new Activity
+                    {
+                        App = "added-" + i,
+                        Day = "2026-12-08",
+                        Category = "Work",
+                        Seconds = 1,
+                    }
+                );
+            store.Save(store.Snapshot(state));
+            loaded = new HistoryStore(folder).Load();
+            Check(
+                loaded.Activities.Count == 200
+                    && loaded.Sessions.Count == 270
+                    && loaded
+                        .Sessions.Select(r => r.SessionId + r.RunningSeconds)
+                        .SequenceEqual(state.Sessions.Select(r => r.SessionId + r.RunningSeconds)),
+                "Later changes and moved blocks are all saved"
+            );
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+        }
+
+        foreach (var field in typeof(ResourceUsage).GetFields())
+        {
+            var rows = new List<ResourceUsage> { new ResourceUsage() };
+            ulong before = ResourceUsage.Mark(rows, 0, 1);
+            field.SetValue(
+                rows[0],
+                field.FieldType == typeof(string) ? "changed"
+                    : field.FieldType == typeof(double) ? (object)1.0
+                    : new DateTime(2026, 12, 8)
+            );
+            Check(
+                before != ResourceUsage.Mark(rows, 0, 1),
+                "A change to " + field.Name + " is noticed and saved"
+            );
+        }
+        var measured = new List<ResourceUsage> { new ResourceUsage() };
+        ulong empty = ResourceUsage.Mark(measured, 0, 1);
+        measured[0].Measure("Gpu", 0, 5);
+        Check(
+            empty != ResourceUsage.Mark(measured, 0, 1),
+            "A new measurement is noticed and saved"
+        );
+    }
+
     static State Fixture()
     {
         return new State
@@ -762,6 +855,7 @@ class Tests
             LearningChecks();
             SaveSnapshotChecks();
             DatabaseChecks();
+            ChangedRowChecks();
             PrivacyRegressionChecks();
             LearningAndTimelineChecks();
             SameDayRestartChecks();

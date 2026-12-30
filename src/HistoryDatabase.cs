@@ -129,6 +129,9 @@ namespace ScreenTime
         private readonly Store legacy;
         private const int BlockSize = 128;
         private Dictionary<int, byte[]> hashes = new Dictionary<int, byte[]>();
+
+        // Marks of the resource rows behind each saved block, known after the first save.
+        private Dictionary<int, ulong> marks = new Dictionary<int, ulong>();
         private byte[] head;
         private string PrivacyPath
         {
@@ -272,25 +275,80 @@ namespace ScreenTime
                 return (T)new DataContractSerializer(typeof(T)).ReadObject(reader);
         }
 
-        private static IEnumerable<byte[]> Blocks<T>(List<T> rows)
+        private sealed class Block
         {
-            for (int i = 0; i < rows.Count; i += BlockSize)
-                yield return Serialize(rows.GetRange(i, Math.Min(BlockSize, rows.Count - i)));
+            public Func<byte[]> Bytes;
+            public Func<ulong> Mark;
         }
 
-        private static IEnumerable<byte[]> Blocks(State state)
+        private static int BlockCount(int rows)
+        {
+            return (rows + BlockSize - 1) / BlockSize;
+        }
+
+        private static IEnumerable<Block> Blocks<T>(
+            List<T> rows,
+            Func<List<T>, int, int, ulong> mark = null
+        )
+        {
+            for (int i = 0; i < rows.Count; i += BlockSize)
+            {
+                int start = i,
+                    count = Math.Min(BlockSize, rows.Count - i);
+                yield return new Block
+                {
+                    Bytes = () => Serialize(rows.GetRange(start, count)),
+                    Mark = mark == null ? (Func<ulong>)null : () => mark(rows, start, count),
+                };
+            }
+        }
+
+        private static IEnumerable<Block> Blocks(State state)
         {
             var header = state.HeaderCopy();
             header.Timeline = new List<FocusRun>();
-            yield return Serialize(header);
-            foreach (var bytes in Blocks(state.Activities))
-                yield return bytes;
-            foreach (var bytes in Blocks(state.Resources))
-                yield return bytes;
-            foreach (var bytes in Blocks(state.Sessions))
-                yield return bytes;
-            foreach (var bytes in Blocks(state.Timeline))
-                yield return bytes;
+            yield return new Block { Bytes = () => Serialize(header) };
+            foreach (var block in Blocks(state.Activities))
+                yield return block;
+            foreach (var block in Blocks(state.Resources, ResourceUsage.Mark))
+                yield return block;
+            foreach (var block in Blocks(state.Sessions, ResourceUsage.Mark))
+                yield return block;
+            foreach (var block in Blocks(state.Timeline))
+                yield return block;
+        }
+
+        // Copies only the resource rows that changed since the last save.
+        public override State Snapshot(State state)
+        {
+            var copy = state.SnapshotWithoutUsage();
+            copy.SavedBlocks = new Dictionary<int, byte[]>();
+            int id = 2 + BlockCount(state.Activities.Count);
+            copy.Resources = CopyChanged(state.Resources, id, copy.SavedBlocks);
+            id += BlockCount(state.Resources.Count);
+            copy.Sessions = CopyChanged(state.Sessions, id, copy.SavedBlocks);
+            return copy;
+        }
+
+        private List<ResourceUsage> CopyChanged(
+            List<ResourceUsage> rows,
+            int id,
+            Dictionary<int, byte[]> saved
+        )
+        {
+            var copy = new List<ResourceUsage>(rows.Count);
+            for (int i = 0; i < rows.Count; i += BlockSize, id++)
+            {
+                int count = Math.Min(BlockSize, rows.Count - i);
+                ulong mark;
+                bool same =
+                    marks.TryGetValue(id, out mark) && mark == ResourceUsage.Mark(rows, i, count);
+                if (same)
+                    saved[id] = hashes[id];
+                for (int r = i; r < i + count; r++)
+                    copy.Add(same ? rows[r] : rows[r].SaveSnapshot());
+            }
+            return copy;
         }
 
         [DataContract]
@@ -376,6 +434,7 @@ namespace ScreenTime
                     Dictionary<int, byte[]> index;
                     var result = ReadDatabase(Path, out current, out index);
                     hashes = index;
+                    marks.Clear();
                     head = current;
                     return ApplyConsent(result);
                 }
@@ -414,6 +473,7 @@ namespace ScreenTime
                 Warning =
                     "Recovered an encrypted backup from "
                     + File.GetLastWriteTime(file).ToString("g");
+                marks.Clear();
                 return ApplyConsent(ReadDatabase(Path, out head, out hashes));
             }
             if (File.Exists(Path) || File.Exists(Path + ".bak") || Snapshots().Any())
@@ -454,6 +514,7 @@ namespace ScreenTime
                 Runs = state.Timeline.Count,
             };
             var next = new Dictionary<int, byte[]>();
+            var nextMarks = new Dictionary<int, ulong>();
             bool first = !File.Exists(Path);
             string target = first ? Path + ".new" : Path;
             if (first && head != null)
@@ -473,16 +534,36 @@ namespace ScreenTime
                     throw new IOException("History changed on disk. Reload before saving.");
                 foreach (var block in Blocks(state))
                 {
-                    var digest = sha.ComputeHash(block);
+                    int id = manifest.Digests.Count + 1;
+                    byte[] old,
+                        saved = null;
+                    ulong mark = 0,
+                        oldMark;
+                    hashes.TryGetValue(id, out old);
+                    bool known = marks.TryGetValue(id, out oldMark);
+                    if (state.SavedBlocks != null && state.SavedBlocks.TryGetValue(id, out saved))
+                    {
+                        if (!known || old == null || !saved.SequenceEqual(old))
+                            throw new IOException("History changed while it was being saved.");
+                        mark = oldMark;
+                    }
+                    else if (block.Mark != null)
+                    {
+                        mark = block.Mark();
+                        if (known && mark == oldMark)
+                            saved = old;
+                    }
+                    if (block.Mark != null)
+                        nextMarks[id] = mark;
+                    byte[] bytes = saved == null ? block.Bytes() : null;
+                    var digest = saved ?? sha.ComputeHash(bytes);
                     manifest.Digests.Add(digest);
-                    int id = manifest.Digests.Count;
                     next[id] = digest;
-                    byte[] old;
-                    if (hashes.TryGetValue(id, out old) && digest.SequenceEqual(old))
+                    if (old != null && digest.SequenceEqual(old))
                         continue;
                     db.Execute(
                         "INSERT OR REPLACE INTO blocks VALUES(" + id + ",?)",
-                        Protect(block)
+                        Protect(bytes)
                     );
                     changed++;
                 }
@@ -495,6 +576,7 @@ namespace ScreenTime
             if (first)
                 File.Move(target, Path);
             hashes = next;
+            marks = nextMarks;
             head = newHead;
             LastChangedBlocks = changed;
             try
