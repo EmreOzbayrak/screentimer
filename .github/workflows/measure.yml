@@ -11,12 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [msedge]
-        mode: [current, walk, root, prop, type, child, cached, sta]
-        include:
-          - { app: firefox, mode: current }
-          - { app: firefox, mode: walk }
-          - { app: firefox, mode: cached }
+        app: [msedge, firefox]
+        mode: [current, kept, keptprivate]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
