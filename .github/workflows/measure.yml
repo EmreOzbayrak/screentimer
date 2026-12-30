@@ -1,0 +1,37 @@
+name: Measure memory
+on:
+  push:
+    branches: [claude/project-thread-ul45l5]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [msedge]
+        mode: [current, walk, root, prop, type, child, cached, sta]
+        include:
+          - { app: firefox, mode: current }
+          - { app: firefox, mode: walk }
+          - { app: firefox, mode: cached }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory tmpm | Out-Null
+          $fw="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          $refs='System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Runtime.Serialization.dll','System.Xml.dll','System.Xaml.dll','System.Security.dll','System.Management.dll','Microsoft.VisualBasic.dll' | % { "/r:$fw\$_" }
+          $refs+='WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll','UIAutomationClient.dll','UIAutomationTypes.dll' | % { "/r:$fw\WPF\$_" }
+          $src=Get-ChildItem src -Filter *.cs | % FullName
+          & "$fw\csc.exe" /nologo /target:winexe /optimize+ /out:tmpm\ScreenTime.exe "/resource:src\Dashboard.xaml,Dashboard.xaml" @refs @src
+          if($LASTEXITCODE){throw 'app'}
+          & "$fw\csc.exe" /nologo /optimize+ /out:tmpm\M.exe /r:tmpm\ScreenTime.exe @refs scripts\tmp\M.cs
+          if($LASTEXITCODE){throw 'm'}
+          if('${{ matrix.app }}' -eq 'firefox'){ Start-Process "$env:ProgramFiles\Mozilla Firefox\firefox.exe" 'about:support' }
+          else { Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" '--no-first-run','edge://version' }
+          & tmpm\M.exe ${{ matrix.app }} ${{ matrix.mode }}
