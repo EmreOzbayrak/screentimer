@@ -47,6 +47,7 @@ namespace ScreenTime
             public uint Tick;
         }
 
+        private BrowserWindow browser = new BrowserWindow();
         private Task<Snapshot> lookup;
         private DateTime nextLookup = DateTime.MinValue;
         private Snapshot cached;
@@ -57,6 +58,8 @@ namespace ScreenTime
         {
             cached = null;
             lookup = null;
+            // A lookup that is still running keeps the old one.
+            browser = new BrowserWindow();
             nextLookup = DateTime.MinValue;
         }
 
@@ -132,8 +135,9 @@ namespace ScreenTime
                                 ProcessId = pid,
                             };
                             nextLookup = DateTime.UtcNow.AddSeconds(2);
+                            var window = browser;
                             lookup = Task.Run(() =>
-                                ReadBrowser(copy, captureTitles, includePrivate)
+                                ReadBrowser(window, copy, captureTitles, includePrivate)
                             );
                         }
                     }
@@ -147,6 +151,7 @@ namespace ScreenTime
         }
 
         private static Snapshot ReadBrowser(
+            BrowserWindow browser,
             Snapshot snapshot,
             bool captureTitles,
             bool includePrivate
@@ -161,13 +166,18 @@ namespace ScreenTime
                 // optional address lookup. A failed UIA query must not erase it.
                 if (includePrivate)
                     snapshot.Title = WindowTitle(snapshot.Handle);
-                var controls = BrowserPrivacy.NativeControls(snapshot.Handle);
+                AutomationElement bar;
+                var mode = browser.Read(
+                    snapshot.Handle,
+                    snapshot.ProcessId,
+                    snapshot.App.ToLowerInvariant(),
+                    !includePrivate,
+                    DateTime.UtcNow,
+                    out bar
+                );
                 if (!includePrivate)
                 {
-                    snapshot.BrowserMode = BrowserPrivacy.Inspect(
-                        snapshot.App.ToLowerInvariant(),
-                        controls
-                    );
+                    snapshot.BrowserMode = mode;
                     snapshot.PrivacyBlocked = !BrowserPrivacy.MayRecord(
                         snapshot.BrowserMode,
                         false
@@ -178,7 +188,6 @@ namespace ScreenTime
                 if (!includePrivate)
                     snapshot.Title = WindowTitle(snapshot.Handle);
                 // Only native address controls, never descendants of page documents.
-                var bar = controls.FirstOrDefault(BrowserPrivacy.IsAddressBar);
                 object pattern;
                 if (bar != null && bar.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
                 {

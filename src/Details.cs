@@ -66,16 +66,7 @@ namespace ScreenTime
                 LastSeen = rows.Count == 0 ? DateTime.MinValue : rows.Max(r => r.LastSeen),
             };
             foreach (var row in rows)
-                if (row.Metrics != null)
-                    foreach (var metric in row.Metrics)
-                    {
-                        if (!combined.Metrics.ContainsKey(metric.Key))
-                            combined.Metrics[metric.Key] = new MetricSummary();
-                        var value = combined.Metrics[metric.Key];
-                        value.Total += metric.Value.Total;
-                        value.Seconds += metric.Value.Seconds;
-                        value.Peak = Math.Max(value.Peak, metric.Value.Peak);
-                    }
+                combined.MergeMetrics(row);
             return combined;
         }
     }

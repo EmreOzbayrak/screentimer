@@ -1189,7 +1189,7 @@ namespace ScreenTime
             if (autosave != null)
                 return;
             FocusRun.Trim(state, DateTime.Today);
-            var snapshot = state.SaveSnapshot();
+            var snapshot = store.Snapshot(state);
             // Reserve this revision before recording resumes on the dispatcher.
             state.StorageRevision++;
             saveClock.Restart();
